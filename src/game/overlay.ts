@@ -1,256 +1,167 @@
-// What is drawn over the view on the kit's HUD canvas: a compass strip, a
-// marker for each place the player has to go, the ring that fills while a
-// brazier is being lit, and the dark and red edges of the screen.
+// What the game draws over the view: which way to lean, when to hop, and what just happened.
 //
-// The compass and the markers are laid out three ways: for a wide view, for an
-// upright phone and for a phone on its side. On a phone they keep to the room
-// the kit's own heads-up display leaves (see hudroom.ts).
-import * as THREE from 'three';
-import type { HudLayout } from '../platform/kit/types';
-import { hudRoom } from './hudroom';
+// Three places that never meet, all inside the room the kit leaves (hud.layout().free): shouts and points
+// along the top, the lean arrow at one side or under the shouts, and the hop sign along the bottom.
+import type { HudLayout, InputState, Kit } from '../platform/kit/types';
 
-export interface Marker { x: number; y: number; z: number; color: string; urgent?: boolean }
+type Device = InputState['device'];
 
-export interface OverlayState {
-  camera: THREE.PerspectiveCamera;
-  markers: Marker[];
-  playerX: number;
-  playerZ: number;
-  health: number;
-  /** 1 right after a hit, falling to 0. */
-  hurt: number;
-  /** Where the lighting ring goes and how full it is, or null. */
-  channel: { x: number; y: number; z: number; progress: number } | null;
-  reducedMotion: boolean;
-  time: number;
+export interface Prompt {
+  /** Which way to lean now: -1 left, 1 right. */
+  x: number;
+  /** 1 to lean forward. */
+  y: number;
+  /** 0 hides the arrow, 1 is about to fall. */
+  urgency: number;
+  hop: boolean;
+  /** Show the key to press as well: the first seconds of a round. */
+  teach: boolean;
+  device: Device;
 }
 
-const view = new THREE.Vector3();
-const forward = new THREE.Vector3();
-const FONT = '600 12px system-ui, -apple-system, Segoe UI, sans-serif';
-const placed: number[] = [];
+const FACE = 'Rubik, ui-sans-serif, system-ui, sans-serif';
+const CREAM = '#fff4d6';
+const GOLD = '#ffc53d';
+const HOT = '#ff5138';
+const INK = '#2a1030';
 
-export function clearOverlay(canvas: HTMLCanvasElement): void {
-  const ctx = canvas.getContext('2d');
-  if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
-}
+export class Overlay {
+  private text = '';
+  private colour = CREAM;
+  private age = 9;
+  private clock = 0;
+  private drawn = false;
 
-export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, state: OverlayState): void {
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  const w = canvas.width;
-  const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
+  constructor(private kit: Kit) {}
 
-  // Dark corners always; red edges when the casing is failing or was just hit.
-  const corner = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.hypot(w, h) * 0.56);
-  corner.addColorStop(0, 'rgba(0, 0, 0, 0)');
-  corner.addColorStop(1, 'rgba(0, 0, 0, 0.5)');
-  ctx.fillStyle = corner;
-  ctx.fillRect(0, 0, w, h);
-  const low = Math.max(0, 0.55 - state.health) / 0.55;
-  const throb = state.reducedMotion ? 0.8 : 0.7 + 0.3 * Math.sin(state.time * 5);
-  const red = Math.min(0.75, low * 0.4 * throb + (state.reducedMotion ? 0 : state.hurt * 0.5));
-  if (red > 0.01) {
-    const edge = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.hypot(w, h) * 0.55);
-    edge.addColorStop(0, 'rgba(190, 30, 20, 0)');
-    edge.addColorStop(1, `rgba(190, 30, 20, ${red.toFixed(3)})`);
-    ctx.fillStyle = edge;
-    ctx.fillRect(0, 0, w, h);
+  shout(text: string, colour: 'cream' | 'gold' | 'hot' = 'cream'): void {
+    this.text = text;
+    this.colour = colour === 'gold' ? GOLD : colour === 'hot' ? HOT : CREAM;
+    this.age = 0;
   }
 
-  const camera = state.camera;
-  camera.getWorldDirection(forward);
-  const heading = Math.atan2(forward.x, -forward.z);
+  clear(): void {
+    this.age = 9;
+    const canvas = this.kit.hud.canvas;
+    if (this.drawn) canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+    this.drawn = false;
+  }
 
-  // Compass strip. Top centre on a wide view. On an upright phone it goes under the objective and the
-  // pause button; on a phone on its side, into the gap between them, or under the objective if that is too small.
-  const room = hudRoom(layout);
-  const phone = room.shape !== 'wide';
-  let stripWidth = Math.min(360, w * 0.5);
-  let cx = w / 2;
-  let top = 18;
-  // The part of the view the markers may use.
-  let fieldLeft = 0;
-  let fieldRight = w;
-  let fieldTop = 0;
-  let fieldBottom = h;
-  if (phone) {
-    const gap = room.slot.r - room.slot.l;
-    if (room.shape === 'side' && gap >= 150) {
-      stripWidth = Math.min(360, gap);
-      cx = (room.slot.l + room.slot.r) / 2;
-      top = room.slot.t + 10;
-      fieldTop = room.clear.t;
-    } else {
-      stripWidth = Math.min(360, room.clear.r - room.clear.l);
-      cx = (room.clear.l + room.clear.r) / 2;
-      top = room.clear.t + 10;
-      fieldTop = top + 24;
+  draw(dt: number, prompt: Prompt | null): void {
+    const canvas = this.kit.hud.canvas;
+    const pen = canvas.getContext('2d');
+    if (!pen) return;
+    this.age += dt;
+    this.clock += dt;
+    pen.clearRect(0, 0, canvas.width, canvas.height);
+    this.drawn = true;
+    const layout: HudLayout = this.kit.hud.layout();
+    const margin = layout.shape === 'wide' ? 20 : 12;
+    const left = layout.free.left + margin;
+    const right = layout.free.right - margin;
+    const high = layout.free.top + margin;
+    const low = layout.free.bottom - margin;
+    const wide = right - left;
+    const tall = low - high;
+    if (wide < 80 || tall < 60) return;
+    const unit = Math.min(1.25, wide / 420, tall / 330);
+    // The three rows. The shouts take the first, the hop sign the last, the arrows what is between.
+    const shoutSize = Math.max(20, 46 * unit);
+    const hopSize = Math.max(38, 62 * unit);
+    pen.textAlign = 'center';
+    pen.textBaseline = 'middle';
+    pen.lineJoin = 'round';
+
+    if (this.age < 1.1) {
+      const pop = this.kit.reducedMotion ? 1 : 1 + 0.45 * Math.max(0, 1 - this.age * 7);
+      let size = shoutSize;
+      pen.font = `800 ${size}px ${FACE}`;
+      const room = wide / 1.12;
+      const width = pen.measureText(this.text).width;
+      if (width > room) { size *= room / width; pen.font = `800 ${size}px ${FACE}`; }
+      pen.save();
+      pen.globalAlpha = Math.min(1, (1.1 - this.age) * 4);
+      pen.translate((left + right) / 2, high + shoutSize * 0.6);
+      pen.scale(Math.min(pop, room / Math.max(1, Math.min(width, room))), pop);
+      pen.lineWidth = size * 0.24;
+      pen.strokeStyle = INK;
+      pen.strokeText(this.text, 0, 0);
+      pen.fillStyle = this.colour;
+      pen.fillText(this.text, 0, 0);
+      pen.restore();
     }
-    fieldRight = room.shape === 'side' ? room.clear.r : w;
-    fieldBottom = Math.max(fieldTop + 60, room.clear.b);
-  }
-  ctx.font = FONT;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = 'rgba(8, 12, 20, 0.45)';
-  ctx.fillRect(cx - stripWidth / 2, top - 10, stripWidth, 20);
-  const span = Math.PI * 0.6;
-  const onStrip = (bearing: number): number | null => {
-    let rel = bearing - heading;
-    while (rel > Math.PI) rel -= Math.PI * 2;
-    while (rel < -Math.PI) rel += Math.PI * 2;
-    if (Math.abs(rel) > span) return null;
-    return cx + (rel / span) * (stripWidth / 2 - 8);
-  };
-  const letters: Array<[string, number]> = [['N', 0], ['E', Math.PI / 2], ['S', Math.PI], ['W', -Math.PI / 2]];
-  for (const [letter, bearing] of letters) {
-    const x = onStrip(bearing);
-    if (x === null) continue;
-    ctx.fillStyle = letter === 'N' ? 'rgba(255, 230, 190, 0.95)' : 'rgba(210, 220, 240, 0.6)';
-    ctx.fillText(letter, x, top);
-  }
-  for (let tick = 0; tick < 8; tick += 1) {
-    const x = onStrip((tick / 8) * Math.PI * 2 + Math.PI / 8);
-    if (x === null) continue;
-    ctx.fillStyle = 'rgba(210, 220, 240, 0.3)';
-    ctx.fillRect(x - 0.5, top - 4, 1, 8);
-  }
-  ctx.fillStyle = 'rgba(255, 230, 190, 0.9)';
-  ctx.beginPath();
-  ctx.moveTo(cx, top + 15);
-  ctx.lineTo(cx - 5, top + 21);
-  ctx.lineTo(cx + 5, top + 21);
-  ctx.closePath();
-  ctx.fill();
+    if (!prompt) return;
 
-  // Markers.
-  const margin = phone ? 34 : 46;
-  placed.length = 0;
-  const tanHalf = Math.tan((camera.fov * Math.PI) / 360);
-  if (phone) {
-    // On a narrow view the arrows at the edges also step clear of the markers in view: note where those are first.
-    for (const marker of state.markers) {
-      if (Math.hypot(marker.x - state.playerX, marker.z - state.playerZ) < 6) continue;
-      view.set(marker.x, marker.y, marker.z).applyMatrix4(camera.matrixWorldInverse);
-      if (view.z >= -0.1) continue;
-      const qx = w / 2 + (view.x / (-view.z * tanHalf * camera.aspect)) * (w / 2);
-      const qy = h / 2 - (view.y / (-view.z * tanHalf)) * (h / 2);
-      if (qx > fieldLeft + margin && qx < fieldRight - margin && qy > fieldTop + 12 && qy < fieldBottom - 26) placed.push(qx, qy + 9, 24, 16);
-    }
-  }
-  /** Whether a box that size, centred there, would touch anything already placed. */
-  const taken = (x: number, y: number, halfWide: number, halfTall: number): boolean => {
-    for (let i = 0; i < placed.length; i += 4) if (Math.abs(placed[i] - x) < placed[i + 2] + halfWide && Math.abs(placed[i + 1] - y) < placed[i + 3] + halfTall) return true;
-    return false;
-  };
-  for (const marker of state.markers) {
-    const distance = Math.hypot(marker.x - state.playerX, marker.z - state.playerZ);
-    const bearing = Math.atan2(marker.x - camera.position.x, -(marker.z - camera.position.z));
-    const pip = onStrip(bearing);
-    ctx.fillStyle = marker.color;
-    if (pip !== null) {
-      ctx.beginPath();
-      ctx.arc(pip, top + 6, 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    view.set(marker.x, marker.y, marker.z).applyMatrix4(camera.matrixWorldInverse);
-    const depth = -view.z;
-    let sx = 0;
-    let sy = 0;
-    let inside = false;
-    if (depth > 0.1) {
-      sx = w / 2 + (view.x / (depth * tanHalf * camera.aspect)) * (w / 2);
-      sy = h / 2 - (view.y / (depth * tanHalf)) * (h / 2);
-      inside = phone
-        ? sx > fieldLeft + margin && sx < fieldRight - margin && sy > fieldTop + 12 && sy < fieldBottom - 26
-        : sx > margin && sx < w - margin && sy > margin + 30 && sy < h - margin;
-    }
-    if (distance < 6) continue;
-    const pulse = marker.urgent && !state.reducedMotion ? 1 + 0.15 * Math.sin(state.time * 6) : 1;
-    if (inside) {
-      const size = 6 * pulse;
-      ctx.globalAlpha = Math.min(1, 0.35 + distance / 40);
-      ctx.beginPath();
-      ctx.moveTo(sx, sy - size);
-      ctx.lineTo(sx + size, sy);
-      ctx.lineTo(sx, sy + size);
-      ctx.lineTo(sx - size, sy);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = 'rgba(240, 236, 226, 0.9)';
-      ctx.fillText(`${Math.round(distance)} m`, sx, sy + size + 11);
-      ctx.globalAlpha = 1;
-    } else {
-      // Off screen: an arrow on the edge, pointing the way.
-      let dx = view.x;
-      let dy = -view.y;
-      // Behind the camera: send the arrow to the bottom edge, on the side to turn towards.
-      if (depth <= 0.1) { dy = Math.abs(dy) + Math.abs(view.z) * 0.5 + 0.001; if (Math.abs(dx) < 0.001) dx = 0.001; }
-      const angle = Math.atan2(dy, dx);
-      const rx = phone ? (fieldRight - fieldLeft) / 2 - margin : w / 2 - margin;
-      const ry = phone ? Math.max(20, (fieldBottom - fieldTop) / 2 - 18) : h / 2 - margin - 10;
-      const scale = 1 / Math.max(Math.abs(Math.cos(angle)) / rx, Math.abs(Math.sin(angle)) / ry);
-      let ex = (phone ? (fieldLeft + fieldRight) / 2 : w / 2) + Math.cos(angle) * scale;
-      // Kept above the meters and counters along the bottom.
-      let ey = phone ? (fieldTop + fieldBottom) / 2 + Math.sin(angle) * scale : Math.min(h - 124, h / 2 + 10 + Math.sin(angle) * scale);
-      // On a tablet, where the kit shows its action buttons on a wide view: not under them.
-      if (!phone && room.touch && ex > room.buttons.l - 30 && ey > room.buttons.t - 24 && ey < room.buttons.b + 24) ex = room.buttons.l - 30;
-      const words = `${Math.round(distance)} m`;
-      const wordsX = ex - Math.cos(angle) * 26;
-      const wordsDown = -Math.sin(angle) * 20;
-      let worded = true;
-      if (phone) {
-        // On a narrow view an arrow and its distance take the nearest free row on their edge, instead of sitting on
-        // another arrow or on a marker in view. With no row free the arrow goes without its distance.
-        const half = ctx.measureText(words).width / 2 + 3;
-        worded = false;
-        for (let step = 0; step < 28 && !worded; step += 1) {
-          for (const sign of step === 0 ? [1] : [1, -1]) {
-            const y = ey + sign * step * 8;
-            if (y < fieldTop + 10 || y > fieldBottom - 10) continue;
-            if (taken(ex, y, 13, 10) || taken(wordsX, y + wordsDown, half, 9)) continue;
-            ey = y;
-            worded = true;
-            break;
-          }
-        }
-        if (worded) placed.push(ex, ey, 13, 10, wordsX, ey + wordsDown, half, 9);
+    const middleTop = high + shoutSize * 1.35;
+    const middleLow = low - hopSize - 10;
+    const ahead = prompt.y > 0 && prompt.x === 0;
+    const size = Math.min((ahead ? 62 : 92) * unit, (middleLow - middleTop) * 0.42);
+    if (prompt.urgency > 0 && size > 14) {
+      const beat = this.kit.reducedMotion ? 0 : Math.sin(this.clock * 18) * 0.5 + 0.5;
+      const push = beat * size * 0.16;
+      const hot = prompt.urgency > 0.6;
+      pen.save();
+      if (ahead) pen.translate((left + right) / 2, middleTop + size * 0.75 - push);
+      else {
+        // Beside the rider, not out at the edge of a wide view.
+        const out = Math.min(wide / 2 - size * 0.9, size * 3.1) + push * 0.6;
+        pen.translate((left + right) / 2 + prompt.x * out, (middleTop + middleLow) / 2);
       }
-      ctx.save();
-      ctx.translate(ex, ey);
-      ctx.rotate(angle);
-      ctx.beginPath();
-      ctx.moveTo(11 * pulse, 0);
-      ctx.lineTo(-6, -7 * pulse);
-      ctx.lineTo(-2, 0);
-      ctx.lineTo(-6, 7 * pulse);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-      ctx.fillStyle = 'rgba(240, 236, 226, 0.85)';
-      if (worded) ctx.fillText(words, wordsX, ey + wordsDown);
+      pen.save();
+      pen.rotate(prompt.x < 0 ? Math.PI : prompt.x > 0 ? 0 : -Math.PI / 2);
+      this.arrow(pen, size, hot ? HOT : GOLD);
+      pen.restore();
+      if (prompt.teach) {
+        const key = prompt.device === 'keyboard' ? (prompt.x < 0 ? 'A' : prompt.x > 0 ? 'D' : 'W') : '';
+        if (prompt.x !== 0) pen.translate(0, size * 1.05); else pen.translate(size * 1.25, 0);
+        if (key) this.keycap(pen, key, size * 0.62, size * 0.62); else this.stick(pen, size * 0.36, prompt.x, prompt.y);
+      }
+      pen.restore();
+    }
+    if (prompt.hop) {
+      const label = prompt.device === 'keyboard' ? 'SPACE' : prompt.device === 'gamepad' ? 'A' : 'YEEHAW!';
+      pen.save();
+      pen.translate((left + right) / 2, low - hopSize / 2);
+      this.keycap(pen, label, hopSize * (label.length > 1 ? 2.7 : 1), hopSize * 0.8);
+      pen.restore();
     }
   }
 
-  // The ring that fills while lighting.
-  if (state.channel) {
-    view.set(state.channel.x, state.channel.y, state.channel.z).applyMatrix4(camera.matrixWorldInverse);
-    const depth = -view.z;
-    if (depth > 0.1) {
-      const sx = w / 2 + (view.x / (depth * tanHalf * camera.aspect)) * (w / 2);
-      const sy = h / 2 - (view.y / (depth * tanHalf)) * (h / 2);
-      ctx.lineWidth = 5;
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = 'rgba(10, 14, 22, 0.6)';
-      ctx.beginPath();
-      ctx.arc(sx, sy, 20, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(255, 190, 110, 0.95)';
-      ctx.beginPath();
-      ctx.arc(sx, sy, 20, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, state.channel.progress));
-      ctx.stroke();
-    }
+  private arrow(pen: CanvasRenderingContext2D, size: number, fill: string): void {
+    pen.beginPath();
+    pen.moveTo(size * 0.68, 0);
+    pen.lineTo(size * 0.05, -size * 0.6);
+    pen.lineTo(size * 0.05, -size * 0.27);
+    pen.lineTo(-size * 0.62, -size * 0.27);
+    pen.lineTo(-size * 0.62, size * 0.27);
+    pen.lineTo(size * 0.05, size * 0.27);
+    pen.lineTo(size * 0.05, size * 0.6);
+    pen.closePath();
+    pen.lineWidth = size * 0.17;
+    pen.strokeStyle = INK;
+    pen.stroke();
+    pen.fillStyle = fill;
+    pen.fill();
+  }
+
+  private keycap(pen: CanvasRenderingContext2D, label: string, width: number, height: number): void {
+    const round = Math.min(12, height * 0.25);
+    pen.fillStyle = INK;
+    pen.beginPath(); pen.roundRect(-width / 2, -height / 2 + height * 0.12, width, height, round); pen.fill();
+    pen.fillStyle = CREAM;
+    pen.beginPath(); pen.roundRect(-width / 2, -height / 2, width, height * 0.94, round); pen.fill();
+    pen.fillStyle = INK;
+    pen.font = `800 ${Math.min(height * 0.6, (width / Math.max(1, label.length)) * 1.15)}px ${FACE}`;
+    pen.fillText(label, 0, height * 0.01);
+  }
+
+  /** A thumb stick pushed the way to lean. */
+  private stick(pen: CanvasRenderingContext2D, size: number, x: number, y: number): void {
+    pen.lineWidth = Math.max(3, size * 0.16);
+    pen.strokeStyle = CREAM;
+    pen.fillStyle = 'rgba(42, 16, 48, .6)';
+    pen.beginPath(); pen.arc(0, 0, size, 0, Math.PI * 2); pen.fill(); pen.stroke();
+    pen.fillStyle = CREAM;
+    pen.beginPath(); pen.arc(x * size * 0.55, -y * size * 0.55, size * 0.45, 0, Math.PI * 2); pen.fill();
   }
 }

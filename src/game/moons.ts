@@ -1,0 +1,62 @@
+// The paper moons, each on a thread from the ceiling.
+import * as THREE from 'three';
+import { coat, joint, part } from './make';
+import { CEILING } from './hall';
+import { MOONS, type MoonSpot } from './course';
+
+/** A fat crescent cut from card. */
+export function moonShape(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  const bite = 0.98;
+  shape.absarc(0, 0, 0.62, bite, Math.PI * 2 - bite, false);
+  // Back along the bite, a circle through the two horns.
+  const hornX = Math.cos(bite) * 0.62;
+  const hornY = Math.sin(bite) * 0.62;
+  shape.quadraticCurveTo(-0.24, 0, hornX, hornY);
+  const cut = new THREE.ExtrudeGeometry(shape, { depth: 0.07, bevelEnabled: true, bevelSize: 0.02, bevelThickness: 0.02, bevelSegments: 1, curveSegments: 20 });
+  cut.translate(0, 0, -0.035);
+  const at = cut.attributes.position;
+  const uv = cut.attributes.uv;
+  for (let i = 0; i < at.count; i += 1) uv.setXY(i, at.getX(i) / 1.3 + 0.5, at.getY(i) / 1.3 + 0.5);
+  return cut;
+}
+
+export function moonPaper(face: THREE.Texture, relief: THREE.Texture, gold: boolean): THREE.MeshStandardMaterial {
+  const paper = coat({ color: 0xffffff, map: face, rough: gold ? 0.4 : 0.9, bump: relief, bumpScale: 0.5, glow: 0xffffff, glowBy: 0.55 });
+  paper.emissiveMap = face;
+  return paper;
+}
+
+export class Moons {
+  private hung: Array<{ swing: THREE.Group; moon: THREE.Mesh; thread: THREE.Mesh }> = [];
+  private clock = 0;
+
+  constructor(scene: THREE.Scene, shape: THREE.BufferGeometry, private paper: THREE.Material, private gilt: THREE.Material, threads: THREE.Texture) {
+    const cotton = coat({ color: 0xfff1d0, bump: threads, glow: 0x8a7a60, glowBy: 0.5 });
+    const line = new THREE.CylinderGeometry(0.018, 0.018, 1, 5).translate(0, -0.5, 0);
+    for (let i = 0; i < MOONS; i += 1) {
+      const swing = joint(scene, 0, CEILING, 0);
+      const thread = part(swing, line, cotton);
+      thread.castShadow = false;
+      this.hung.push({ swing, thread, moon: part(swing, shape, paper) });
+    }
+  }
+
+  draw(spots: MoonSpot[], distance: number, dt: number, tidy: number): void {
+    this.clock += dt;
+    spots.forEach((spot, i) => {
+      const { swing, moon, thread } = this.hung[i];
+      const z = distance - spot.at;
+      swing.visible = z > -80;
+      // A moon that was grabbed leaves its thread, which springs back up.
+      moon.visible = spot.hung;
+      const drop = CEILING - spot.y - 0.58;
+      thread.scale.y = spot.hung ? drop : Math.max(0.4, thread.scale.y - dt * 16);
+      swing.position.set(spot.x, CEILING + (z > -1.5 ? tidy * 8 : 0), z);
+      swing.rotation.z = Math.sin(this.clock * 1.4 + i * 1.9) * 0.014;
+      moon.position.y = -(CEILING - spot.y);
+      moon.rotation.y = Math.sin(this.clock * 1.1 + i) * 0.4;
+      moon.scale.setScalar(spot.gold ? 1.12 : 1);
+    });
+  }
+}
