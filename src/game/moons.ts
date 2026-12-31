@@ -42,7 +42,8 @@ export class Moons {
     }
   }
 
-  draw(spots: MoonSpot[], distance: number, dt: number, tidy: number): void {
+  /** lift: how much higher everything hangs, to stay in reach of a rider on a grown rug. */
+  draw(spots: MoonSpot[], distance: number, dt: number, tidy: number, lift: number): void {
     this.clock += dt;
     spots.forEach((spot, i) => {
       const { swing, moon, thread } = this.hung[i];
@@ -50,13 +51,14 @@ export class Moons {
       swing.visible = z > -80;
       // A moon that was grabbed leaves its thread, which springs back up.
       moon.visible = spot.hung;
-      const drop = CEILING - spot.y - 0.58;
+      const size = (spot.gold ? 1.12 : 1) * spot.size;
+      const drop = CEILING - spot.y - lift - 0.58 * size;
       thread.scale.y = spot.hung ? drop : Math.max(0.4, thread.scale.y - dt * 16);
       swing.position.set(spot.x, CEILING + (z > -1.5 ? tidy * 8 : 0), z);
       swing.rotation.z = Math.sin(this.clock * 1.4 + i * 1.9) * 0.014;
-      moon.position.y = -(CEILING - spot.y);
+      moon.position.y = -(CEILING - spot.y - lift);
       moon.rotation.y = Math.sin(this.clock * 1.1 + i) * 0.4;
-      moon.scale.setScalar(spot.gold ? 1.12 : 1);
+      moon.scale.setScalar(size);
     });
   }
 }

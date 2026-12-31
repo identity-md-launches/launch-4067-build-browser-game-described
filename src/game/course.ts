@@ -1,11 +1,13 @@
 // What is coming down the ballroom: the paper moons, and the candles, some of which fall.
 // Positions only. moons.ts and candles.ts draw them.
-import { CANDLE_HEIGHT, CANDLE_RADIUS, CANDLE_X, FALL_SECONDS, ROUND_SECONDS, clamp, mix } from './tuning';
+import { CANDLE_HEIGHT, CANDLE_RADIUS, CANDLE_X, FALL_SECONDS, CROWD_AT, ROUND_SECONDS, STAMPEDE_AT, clamp, mix } from './tuning';
 import type { Ride } from './ride';
 
 export interface MoonSpot {
   x: number; y: number; at: number;
   gold: boolean;
+  /** Moons get bigger as the round goes on. */
+  size: number;
   /** hung: still there. taken: grabbed. */
   hung: boolean;
 }
@@ -43,9 +45,12 @@ export class Course {
   private run = 0;
   private untilFall = 5;
   private fallSide: -1 | 1 = 1;
+  /** Candles still to go over in a row that has started, and the time until the next one. */
+  private row: CandleSpot[] = [];
+  private untilNext = 0;
 
   constructor() {
-    for (let i = 0; i < MOONS; i += 1) this.moons.push({ x: 0, y: LOW_MOON, at: 0, gold: false, hung: false });
+    for (let i = 0; i < MOONS; i += 1) this.moons.push({ x: 0, y: LOW_MOON, at: 0, gold: false, size: 1, hung: false });
     for (let i = 0; i < PER_SIDE * 2; i += 1) {
       this.candles.push({ side: i % 2 ? 1 : -1, at: 0, colour: 'green', height: CANDLE_HEIGHT, falling: -1, hit: false, passed: false });
     }
@@ -57,8 +62,9 @@ export class Course {
     this.lastAt = distance + 9;
     this.run = 2;
     this.untilFall = 4.5;
+    this.row.length = 0;
     this.fallSide = Math.random() < 0.5 ? -1 : 1;
-    for (const moon of this.moons) this.hang(moon, 0);
+    for (const moon of this.moons) this.hang(moon, (this.lastAt - distance) / 10.5);
     this.candles.forEach((candle, i) => this.stand(candle, distance - 12 + Math.floor(i / 2) * CANDLE_GAP + (i % 2 ? CANDLE_GAP / 2 : 0), i));
   }
 
@@ -71,48 +77,66 @@ export class Course {
     candle.passed = false;
   }
 
-  /** Moons come in short straight runs, then a step across, and a gold one hung high now and then. */
-  private hang(moon: MoonSpot, level: number): void {
+  /**
+   * Moons come in short straight runs, then a step across, and a gold one hung high now and then.
+   * `time` is when in the round the rug will get there: in the stampede they come thick and close.
+   */
+  private hang(moon: MoonSpot, time: number): void {
+    const level = clamp(time / ROUND_SECONDS, 0, 1);
+    const storm = time > STAMPEDE_AT;
     if (this.run > 0) {
       this.run -= 1;
-      this.lastAt += mix(6.5, 7.5, level);
+      this.lastAt += storm ? 5.6 : mix(6.5, 7.5, level);
     } else {
-      this.run = 1 + Math.floor(Math.random() * 2);
-      this.lastAt += mix(11, 13, level);
-      const step = mix(1.6, 3.2, Math.random()) * (Math.random() < 0.5 ? -1 : 1);
+      this.run = (storm ? 2 : 1) + Math.floor(Math.random() * 2);
+      this.lastAt += storm ? 9 : mix(11, 13, level);
+      const step = mix(1.6, storm ? 2.4 : 3.2, Math.random()) * (Math.random() < 0.5 ? -1 : 1);
       this.lastX = Math.abs(this.lastX + step) > 3.6 ? this.lastX - step : this.lastX + step;
       this.lastX = clamp(this.lastX, -3.6, 3.6);
     }
     moon.at = this.lastAt;
     moon.x = this.lastX;
     moon.gold = this.run === 0 && level > 0.08 && Math.random() < 0.5;
+    moon.size = mix(1, 1.75, level * level);
     moon.y = moon.gold ? HIGH_MOON : LOW_MOON;
     moon.hung = true;
   }
 
   /** Keeps the ballroom furnished ahead of the rug. */
-  furnish(distance: number, level: number): void {
-    for (const moon of this.moons) if (moon.at < distance - 7) this.hang(moon, level);
+  furnish(ride: Ride): void {
+    const { distance, time } = ride;
+    for (const moon of this.moons) if (moon.at < distance - 7) this.hang(moon, time + (this.lastAt - distance) / Math.max(9, ride.speed));
     this.candles.forEach((candle, i) => { if (candle.at < distance - 14) this.stand(candle, candle.at + PER_SIDE * CANDLE_GAP, i); });
   }
 
-  /** One step of candles falling. Returns the candle that has just begun to fall, if one has. */
-  topple(dt: number, ride: Ride): CandleSpot | null {
+  /** One step of candles falling. Returns how many have just started to go: 0, 1, or a whole row on one side. */
+  topple(dt: number, ride: Ride): number {
     for (const candle of this.candles) if (candle.falling >= 0) candle.falling += dt;
-    this.untilFall -= dt;
-    if (this.untilFall > 0 || ride.time > ROUND_SECONDS - 2) return null;
-    const reach = ride.distance + ride.speed * mix(2.6, 2.05, ride.level);
-    let next: CandleSpot | null = null;
-    for (const candle of this.candles) {
-      if (candle.side !== this.fallSide || candle.falling >= 0 || candle.at < reach) continue;
-      if (!next || candle.at < next.at) next = candle;
+    this.untilNext -= dt;
+    if (this.row.length > 0 && this.untilNext <= 0) {
+      const next = this.row.shift();
+      if (next) this.tip(next);
+      this.untilNext = 0.3;
     }
-    if (!next) return null;
-    next.falling = 0;
-    next.height = CANDLE_HEIGHT;
+    this.untilFall -= dt;
+    if (this.untilFall > 0 || ride.time > ROUND_SECONDS - 2) return 0;
+    const reach = ride.distance + ride.speed * mix(2.6, 2.05, ride.level);
+    const able = this.candles.filter((candle) => candle.side === this.fallSide && candle.falling < 0 && candle.at >= reach).sort((a, b) => a.at - b.at);
+    if (able.length === 0) return 0;
+    // Once everyone has joined in, one candle may take its neighbours with it. They all lie the same way,
+    // so the other side of the ballroom is always clear.
+    const many = ride.time > CROWD_AT && ride.time < ROUND_SECONDS - 4 && Math.random() < 0.55 ? 3 : 1;
+    this.tip(able[0]);
+    this.row = able.slice(1, many);
+    this.untilNext = 0.3;
     this.fallSide = Math.random() < 0.65 ? (this.fallSide === 1 ? -1 : 1) : this.fallSide;
-    this.untilFall = mix(4.6, 2.1, ride.level);
-    return next;
+    this.untilFall = mix(4.6, 2.1, ride.level) + (many > 1 ? 1.5 : 0);
+    return Math.min(many, able.length);
+  }
+
+  private tip(candle: CandleSpot): void {
+    candle.falling = 0;
+    candle.height = CANDLE_HEIGHT;
   }
 
   /** True if a rug at `x` would run into this candle. */
@@ -148,7 +172,7 @@ export class Course {
     const handY = LOW_MOON - 0.05 + ride.hop - ride.lean * 0.3;
     for (const moon of this.moons) {
       if (!moon.hung || Math.abs(moon.at - ride.distance) > 0.8) continue;
-      if (Math.abs(moon.x - handX) > 1.05 || Math.abs(moon.y - handY) > 0.85) continue;
+      if (Math.abs(moon.x - handX) > 0.6 + 0.45 * moon.size || Math.abs(moon.y - handY) > 0.85) continue;
       moon.hung = false;
       return moon;
     }

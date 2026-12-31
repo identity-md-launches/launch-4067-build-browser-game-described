@@ -1,7 +1,7 @@
 // Someone: whoever owns the rug, in a dressing gown and slippers, running backwards and hauling on it.
 import * as THREE from 'three';
 import { coat, joint, part, span } from './make';
-import { ease } from './tuning';
+import { ease, growth } from './tuning';
 import type { Ride } from './ride';
 
 export type Mood = 'haul' | 'gloat' | 'flop';
@@ -9,6 +9,8 @@ export type Mood = 'haul' | 'gloat' | 'flop';
 export interface Someone {
   group: THREE.Group;
   braid: THREE.Mesh;
+  /** Where the braid is held, in the world. */
+  hands: THREE.Vector3;
   /** hopping: how high over a candle they are jumping. */
   act(ride: Ride, mood: Mood, dt: number, hopping: number, ring: THREE.Vector3): void;
   home(): void;
@@ -81,6 +83,7 @@ export function buildSomeone(threads: THREE.Texture, hide: THREE.Texture, name: 
   return {
     group,
     braid,
+    hands,
     home() { flop = 0; away = 0; strain = 0; group.position.set(0, 0, AHEAD); },
     act(ride, mood, dt, hopping, ring) {
       clock += dt * (0.5 + ride.speed * 0.13);
@@ -91,7 +94,8 @@ export function buildSomeone(threads: THREE.Texture, hide: THREE.Texture, name: 
       const lean = strain * ride.side;
       const wantX = ride.x * 0.75 + ride.side * (strain * 1.5 + ride.jerk * 2.1);
       group.position.x += (wantX - group.position.x) * ease(9, dt);
-      group.position.z = AHEAD + strain * 0.7 - ride.jerk * 1.5 - away * 3.5;
+      // A bigger rug needs a longer braid.
+      group.position.z = AHEAD - growth(ride.time) * 1.9 + strain * 0.7 - ride.jerk * 1.5 - away * 3.5;
       const step = clock * 7;
       group.position.y = Math.abs(Math.sin(step)) * 0.16 * run + hopping + flop * 0.12 + (mood === 'gloat' ? Math.abs(Math.sin(clock * 9)) * 0.4 : 0);
       group.rotation.set(-0.12 - ride.jerk * 0.5 + strain * 0.22 - flop * 1.35, 0, -lean * 0.42);

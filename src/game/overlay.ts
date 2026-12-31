@@ -3,7 +3,9 @@
 // Three places that never meet, all inside the room the kit leaves (hud.layout().free): shouts and points
 // along the top, the lean arrow at one side or under the shouts, and the hop sign along the bottom.
 import type { HudLayout, InputState, Kit } from '../platform/kit/types';
+import { clamp } from './tuning';
 
+type Colour = 'cream' | 'gold' | 'hot';
 type Device = InputState['device'];
 
 export interface Prompt {
@@ -29,15 +31,33 @@ export class Overlay {
   private text = '';
   private colour = CREAM;
   private age = 9;
+  private lasts = 1.1;
+  /** A caption is big, and holds the row against ordinary shouts until it has been read. */
+  private big = false;
+  private tilt = 1;
   private clock = 0;
   private drawn = false;
 
   constructor(private kit: Kit) {}
 
-  shout(text: string, colour: 'cream' | 'gold' | 'hot' = 'cream'): void {
+  shout(text: string, colour: Colour = 'cream'): void {
+    if (this.big && this.age < this.lasts - 0.35) return;
+    this.set(text, colour, false, 1.1);
+  }
+
+  /** One caption gives way to the next only once there has been time to read it. */
+  caption(text: string, colour: Colour = 'cream', seconds = 1.7): void {
+    if (this.big && this.lasts > 1 && this.age < 0.9) return;
+    this.set(text, colour, true, seconds);
+  }
+
+  private set(text: string, colour: Colour, big: boolean, seconds: number): void {
     this.text = text;
     this.colour = colour === 'gold' ? GOLD : colour === 'hot' ? HOT : CREAM;
+    this.big = big;
+    this.lasts = seconds;
     this.age = 0;
+    this.tilt = -this.tilt;
   }
 
   clear(): void {
@@ -66,33 +86,16 @@ export class Overlay {
     if (wide < 80 || tall < 60) return;
     const unit = Math.min(1.25, wide / 420, tall / 330);
     // The three rows. The shouts take the first, the hop sign the last, the arrows what is between.
-    const shoutSize = Math.max(20, 46 * unit);
+    const shoutRow = Math.min(150 * unit, tall * 0.34);
     const hopSize = Math.max(38, 62 * unit);
     pen.textAlign = 'center';
     pen.textBaseline = 'middle';
     pen.lineJoin = 'round';
 
-    if (this.age < 1.1) {
-      const pop = this.kit.reducedMotion ? 1 : 1 + 0.45 * Math.max(0, 1 - this.age * 7);
-      let size = shoutSize;
-      pen.font = `800 ${size}px ${FACE}`;
-      const room = wide / 1.12;
-      const width = pen.measureText(this.text).width;
-      if (width > room) { size *= room / width; pen.font = `800 ${size}px ${FACE}`; }
-      pen.save();
-      pen.globalAlpha = Math.min(1, (1.1 - this.age) * 4);
-      pen.translate((left + right) / 2, high + shoutSize * 0.6);
-      pen.scale(Math.min(pop, room / Math.max(1, Math.min(width, room))), pop);
-      pen.lineWidth = size * 0.24;
-      pen.strokeStyle = INK;
-      pen.strokeText(this.text, 0, 0);
-      pen.fillStyle = this.colour;
-      pen.fillText(this.text, 0, 0);
-      pen.restore();
-    }
+    if (this.age < this.lasts) this.words(pen, (left + right) / 2, high, wide, shoutRow, this.big ? 104 * unit : 68 * unit);
     if (!prompt) return;
 
-    const middleTop = high + shoutSize * 1.35;
+    const middleTop = high + shoutRow + 6;
     const middleLow = low - hopSize - 10;
     const ahead = prompt.y > 0 && prompt.x === 0;
     const size = Math.min((ahead ? 62 : 92) * unit, (middleLow - middleTop) * 0.42);
@@ -125,6 +128,37 @@ export class Overlay {
       this.keycap(pen, label, hopSize * (label.length > 1 ? 2.7 : 1), hopSize * 0.8);
       pen.restore();
     }
+  }
+
+  /** One line, or two where that lets the letters be bigger. */
+  private words(pen: CanvasRenderingContext2D, x: number, high: number, wide: number, row: number, most: number): void {
+    const widthAt100 = (line: string): number => { pen.font = `800 100px ${FACE}`; return pen.measureText(line).width / 100 + 0.24; };
+    let lines = [this.text];
+    let size = Math.min(most, row * 0.72, (wide * 0.94) / widthAt100(this.text));
+    const parts = this.text.split(' ');
+    for (let i = 1; i < parts.length; i += 1) {
+      const pair = [parts.slice(0, i).join(' '), parts.slice(i).join(' ')];
+      const fits = Math.min(most, row * 0.43, (wide * 0.94) / Math.max(widthAt100(pair[0]), widthAt100(pair[1])));
+      if (fits > size * 1.1) { size = fits; lines = pair; }
+    }
+    // It lands hard, a little crooked, and settles. It never grows past the room there is.
+    const calm = this.kit.reducedMotion;
+    const room = (wide * 0.98) / (Math.max(...lines.map(widthAt100)) * size);
+    const slam = calm ? 1 : 1 + 0.55 * Math.max(0, 1 - this.age * 8);
+    const lean = calm ? 0 : this.tilt * Math.min(0.045, (row * 0.1) / (wide * 0.5)) * (1 + 0.6 * Math.sin(this.age * 22) * Math.exp(-this.age * 5));
+    const step = size * 0.98;
+    pen.save();
+    pen.globalAlpha = clamp((this.lasts - this.age) * 5, 0, 1);
+    pen.translate(x, high + row / 2);
+    pen.rotate(lean);
+    pen.scale(Math.min(slam, Math.max(1, room)), Math.min(slam, Math.max(1, row / (lines.length * step * 1.3))));
+    pen.font = `800 ${size}px ${FACE}`;
+    pen.lineWidth = size * 0.22;
+    pen.strokeStyle = INK;
+    pen.fillStyle = this.colour;
+    lines.forEach((line, i) => pen.strokeText(line, 0, (i - (lines.length - 1) / 2) * step));
+    lines.forEach((line, i) => pen.fillText(line, 0, (i - (lines.length - 1) / 2) * step));
+    pen.restore();
   }
 
   private arrow(pen: CanvasRenderingContext2D, size: number, fill: string): void {

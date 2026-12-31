@@ -76,7 +76,8 @@ export class Candles {
     }
   }
 
-  draw(spots: CandleSpot[], distance: number, dt: number, still: boolean, tidy: number): void {
+  /** flare: 0 as they burn, 1 leaping, for a hit. */
+  draw(spots: CandleSpot[], distance: number, dt: number, still: boolean, tidy: number, flare: number): void {
     this.clock += dt;
     for (const light of this.lights) light.intensity = 0;
     spots.forEach((candle, i) => {
@@ -97,7 +98,8 @@ export class Candles {
       const flicker = still ? 1 : 1 + Math.sin(this.clock * 13 + stick.seed) * 0.07 + Math.sin(this.clock * 23 + stick.seed * 3) * 0.05;
       // A flame points up whichever way the candle points.
       stick.flame.rotation.z = -candle.side * angle;
-      stick.flame.scale.set(2 - flicker, flicker * 1.25, 2 - flicker);
+      stick.flame.scale.set(2 - flicker + flare * 0.5, flicker * 1.25 + flare * 0.7, 2 - flicker + flare * 0.5);
+      stick.halo.scale.setScalar(4.2 + flare * 2.4);
       stick.haloLook.color.copy(TINT[candle.colour]).lerp(WARM, 0.45);
       if (z < -30 || z > 7) return;
       const light = this.lights[(candle.side > 0 ? 2 : 0) + (Math.floor(i / 2) % 2)];
@@ -107,7 +109,7 @@ export class Candles {
       stick.tip.getWorldPosition(this.spot);
       light.position.set(this.spot.x * 0.82, Math.max(1.4, this.spot.y + 0.4), z);
       light.color.copy(TINT[candle.colour]);
-      light.intensity = 46 * strength * flicker;
+      light.intensity = 46 * strength * flicker * (1 + flare * 0.45);
     });
   }
 }

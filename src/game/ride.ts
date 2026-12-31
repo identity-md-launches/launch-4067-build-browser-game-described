@@ -4,15 +4,17 @@
 // rider that way and holds them there, and the rug slides the way the rider leans,
 // so the lean that reaches a moon is the lean that the next pull can finish off.
 // Nothing here draws or makes a sound: what happened is left in `events`.
-import { ROUND_SECONDS, TRACK, clamp, ease, mix } from './tuning';
+import { ROUND_SECONDS, TRACK, clamp, ease, mix, smooth, stampede } from './tuning';
 
-export type RideEvent = 'windup' | 'pull' | 'dodge' | 'hop' | 'land' | 'edge' | 'buck' | 'crash';
+export type RideEvent = 'windup' | 'pull' | 'dodge' | 'hop' | 'land' | 'edge' | 'buck' | 'crash' | 'save';
 
 const GRIP = 14;
 const DAMP = 4.2;
 const LEAN = 0.5;
 const HOP_SPEED = 5.4;
 const HOP_GRAVITY = 14;
+/** A hop asked for this long before the rug can hop still happens. */
+const HOP_PATIENCE = 0.16;
 
 export class Ride {
   /** Lean, right and forward. The rider is off when its length reaches 1. */
@@ -29,6 +31,9 @@ export class Ride {
   hop = 0;
   private hopSpeed = 0;
   private hopRest = 0;
+  private hopAsked = 0;
+  /** The rider has been to the edge of falling and is not back yet. */
+  private teetering = false;
   /** The rug's jump and jerk under the rider, for drawing. */
   jerk = 0;
   bump = 0;
@@ -53,7 +58,7 @@ export class Ride {
     this.spinX = 0; this.spinY = 0;
     this.x = 0; this.slide = 0;
     this.speed = 7;
-    this.hop = 0; this.hopSpeed = 0; this.hopRest = 0;
+    this.hop = 0; this.hopSpeed = 0; this.hopRest = 0; this.hopAsked = 0; this.teetering = false;
     this.jerk = 0; this.bump = 0;
     this.time = 0;
     this.side = 0; this.windup = 0; this.windingUp = false; this.untilWindup = 1.5; this.quick = false;
@@ -63,6 +68,8 @@ export class Ride {
   }
 
   get lean(): number { return Math.hypot(this.leanX, this.leanY); }
+  /** 0.6 as the round opens, 1 once the rider has had time to find their feet. */
+  private get nerve(): number { return mix(0.6, 1, smooth(this.time / 6)); }
   get level(): number { return clamp(this.time / ROUND_SECONDS, 0, 1); }
 
   step(dt: number, moveX: number, moveY: number, hopPressed: boolean): void {
@@ -74,7 +81,8 @@ export class Ride {
     const hold = GRIP * (this.hop > 0.05 ? 0.45 : 1);
     const gripX = hold * Math.min(1, Math.abs(moveX) + Math.abs(moveY) * 0.12);
     const gripY = hold * Math.min(1, Math.abs(moveY) + Math.abs(moveX) * 0.35);
-    const topple = mix(1.9, 4.8, level);
+    // The first few seconds go easy on somebody still finding the keys.
+    const topple = mix(1.9, 4.8, level) * this.nerve;
     this.spinX += (topple * this.leanX + gripX * (moveX * LEAN - this.leanX) - DAMP * this.spinX) * dt;
     this.spinY += (topple * 0.7 * this.leanY + gripY * (moveY * LEAN * 0.7 - this.leanY) - DAMP * this.spinY) * dt;
     this.leanX += this.spinX * dt;
@@ -94,7 +102,9 @@ export class Ride {
 
     // The hop.
     this.hopRest -= dt;
-    if (hopPressed && this.hop <= 0 && this.hopRest <= 0) {
+    this.hopAsked = hopPressed ? HOP_PATIENCE : this.hopAsked - dt;
+    if (this.hopAsked > 0 && this.hop <= 0 && this.hopRest <= 0) {
+      this.hopAsked = 0;
       this.hopSpeed = HOP_SPEED;
       this.hop = 0.001;
       this.events.push('hop');
@@ -111,7 +121,7 @@ export class Ride {
     }
 
     // Leaning steers. Leaning forward hurries the rug along.
-    this.speed += (mix(9.5, 13.5, level) + this.leanY * 3 - this.speed) * ease(2, dt);
+    this.speed += (mix(9.5, 13.5, level) + stampede(this.time) * 3 + this.leanY * 3 - this.speed) * ease(2, dt);
     this.distance += this.speed * dt;
     this.slide += (this.leanX * 8.5 - this.slide) * ease(6, dt);
     this.x += this.slide * dt;
@@ -125,6 +135,8 @@ export class Ride {
     this.jerk *= 1 - ease(5, dt);
     this.bump *= 1 - ease(6, dt);
     if (this.lean >= 1) this.off = true;
+    else if (this.lean > 0.8) this.teetering = true;
+    else if (this.teetering && this.lean < 0.45) { this.teetering = false; this.events.push('save'); }
   }
 
   /** The rug runs over a fallen candle. */
@@ -160,7 +172,7 @@ export class Ride {
     this.untilWindup = this.quick ? 0.12 : mix(1.5, 0.6, level) * mix(0.8, 1.2, Math.random());
     if (this.hop > 0.2) { this.events.push('dodge'); return; }
     // The rug goes with the pull and the rider stays behind: they tip the other way.
-    const force = mix(1.5, 4.7, level) * (this.quick ? 0.9 : 1);
+    const force = mix(1.5, 4.7, level) * (this.quick ? 0.9 : 1) * this.nerve;
     if (this.side === 0) this.spinY -= force;
     else {
       this.spinX -= this.side * force;

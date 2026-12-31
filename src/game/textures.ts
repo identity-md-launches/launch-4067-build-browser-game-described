@@ -105,7 +105,7 @@ export function rugPattern(kit: Kit): THREE.CanvasTexture {
     };
     lozenge(256, 470, 172, 220, gold); lozenge(256, 470, 152, 196, coral);
     lozenge(256, 470, 116, 150, cream); lozenge(256, 470, 84, 108, navy); lozenge(256, 470, 40, 52, gold);
-    for (const x of [112, 400]) for (const y of [316, 624, 690]) { lozenge(x, y, 30, 38, cream); lozenge(x, y, 15, 19, coral); }
+    for (const x of [112, 400]) for (const y of [316, 610]) { lozenge(x, y, 30, 38, cream); lozenge(x, y, 15, 19, coral); }
     for (const way of [-1, 1]) {
       const x = 256 + way * 92;
       pen.fillStyle = cream; pen.beginPath(); pen.ellipse(x, 176, 66, 58, 0, 0, Math.PI * 2); pen.fill();
@@ -114,6 +114,10 @@ export function rugPattern(kit: Kit): THREE.CanvasTexture {
       pen.strokeStyle = coral; pen.lineWidth = 26; pen.lineCap = 'round';
       pen.beginPath(); pen.moveTo(x + way * 66, 92); pen.lineTo(x - way * 50, 134); pen.stroke();
     }
+    // The game's name, woven into the back edge, where the camera rides.
+    pen.fillStyle = gold; pen.fillRect(58, 648, 396, 96);
+    pen.textAlign = 'center'; pen.textBaseline = 'middle';
+    pen.fillStyle = dark; pen.font = '800 78px Rubik, system-ui, sans-serif'; pen.fillText('RUG RODEO', 256, 700, 378);
     speckle(pen, 512, 800, 9000, 0, 255, 0.07, 4);
   });
 }
@@ -138,13 +142,13 @@ export function badge(kit: Kit): THREE.CanvasTexture {
   });
 }
 
-/** The same name again, to float over their head. */
-export function nameTag(kit: Kit): THREE.CanvasTexture {
+/** A name to float over a head. */
+export function nameTag(kit: Kit, name: string): THREE.CanvasTexture {
   return draw(kit, 512, 128, (pen) => {
     pen.textAlign = 'center'; pen.textBaseline = 'middle'; pen.lineJoin = 'round';
     pen.font = '800 84px Rubik, system-ui, sans-serif';
-    pen.lineWidth = 22; pen.strokeStyle = '#2a1030'; pen.strokeText('SOMEONE', 256, 66, 480);
-    pen.fillStyle = '#ffffff'; pen.fillText('SOMEONE', 256, 66, 480);
+    pen.lineWidth = 22; pen.strokeStyle = '#2a1030'; pen.strokeText(name, 256, 66, 480);
+    pen.fillStyle = '#ffffff'; pen.fillText(name, 256, 66, 480);
   });
 }
 
@@ -185,5 +189,37 @@ export function glow(kit: Kit): THREE.CanvasTexture {
     fade.addColorStop(0.25, 'rgba(255,255,255,.4)');
     fade.addColorStop(1, 'rgba(255,255,255,0)');
     pen.fillStyle = fade; pen.fillRect(0, 0, 128, 128);
+  });
+}
+
+/** The banner over the ballroom: the game's name on a circus cloth. */
+export function bannerCloth(kit: Kit): THREE.CanvasTexture {
+  return draw(kit, 1024, 288, (pen) => {
+    pen.fillStyle = '#d5243c'; pen.fillRect(0, 0, 1024, 288);
+    pen.fillStyle = '#ffc53d'; pen.fillRect(14, 14, 996, 260);
+    pen.fillStyle = '#fff0cf'; pen.fillRect(26, 26, 972, 236);
+    pen.textAlign = 'center'; pen.textBaseline = 'middle'; pen.lineJoin = 'round';
+    pen.font = '800 168px Rubik, system-ui, sans-serif';
+    pen.lineWidth = 26; pen.strokeStyle = '#2a1030'; pen.strokeText('RUG RODEO', 512, 154, 890);
+    pen.fillStyle = '#ff5138'; pen.fillText('RUG RODEO', 512, 154, 890);
+    pen.fillStyle = '#2433a6';
+    for (const x of [58, 966]) for (const y of [62, 144, 226]) { pen.beginPath(); pen.moveTo(x, y - 20); pen.lineTo(x + 15, y); pen.lineTo(x, y + 20); pen.lineTo(x - 15, y); pen.fill(); }
+    speckle(pen, 1024, 288, 5000, 0, 255, 0.05, 4);
+  });
+}
+
+/** A doormat that says what doormats say. */
+export function welcomeMat(kit: Kit): THREE.CanvasTexture {
+  return draw(kit, 256, 384, (pen) => {
+    pen.fillStyle = '#b5792f'; pen.fillRect(0, 0, 256, 384);
+    speckle(pen, 256, 384, 5000, 30, 255, 0.16, 4);
+    pen.strokeStyle = '#3a1a18'; pen.lineWidth = 12; pen.strokeRect(16, 16, 224, 352);
+    pen.textAlign = 'center'; pen.textBaseline = 'middle';
+    pen.fillStyle = '#3a1a18'; pen.font = '800 60px Rubik, system-ui, sans-serif'; pen.fillText('WELCOME', 256 / 2, 290, 196);
+    // Two eyes at the front, wide open: it does not know where it is going either.
+    for (const x of [84, 172]) {
+      pen.fillStyle = '#fff6e4'; pen.beginPath(); pen.arc(x, 104, 36, 0, Math.PI * 2); pen.fill();
+      pen.fillStyle = '#3a1a18'; pen.beginPath(); pen.arc(x, 92, 15, 0, Math.PI * 2); pen.fill();
+    }
   });
 }

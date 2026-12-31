@@ -4,7 +4,9 @@ import { coat, joint, part } from './make';
 import { ease } from './tuning';
 import type { Ride } from './ride';
 
-const STACK = 14;
+const STACK = 26;
+/** The tower of moons squashes down rather than grow out of the view. */
+const TOWER = 2.1;
 
 export interface RiderLooks {
   shirt: THREE.Texture;
@@ -81,20 +83,23 @@ export function buildRider(looks: RiderLooks): Rider {
   const stack: THREE.Mesh[] = [];
   for (let i = 0; i < STACK; i += 1) {
     const moon = part(hat, looks.moon, looks.paper, 0, 0.6 + i * 0.3, 0);
-    moon.scale.setScalar(0.42);
+    moon.scale.setScalar(0.42 + i * 0.006);
     moon.visible = false;
     stack.push(moon);
   }
   let worn = 0;
+  let gap = 0.27;
   let lagX = 0;
   let lagY = 0;
   let clock = 0;
   let pop = 0;
   const sway = () => {
+    gap += (Math.min(0.27, TOWER / Math.max(1, worn)) - gap) * 0.15;
     stack.forEach((moon, i) => {
-      const bend = (i + 1) * (i + 2) * 0.011;
-      moon.position.set(-lagX * bend * 2.4, 0.56 + i * 0.27 + (i === worn - 1 ? pop * 0.5 : 0), lagY * bend * 1.6);
-      moon.rotation.set(0, Math.sin(clock * 2 + i) * 0.35, lagX * 0.16 * i + (i % 2 ? 0.3 : -0.3));
+      const high = i * gap / 0.27;
+      const bend = (high + 1) * (high + 2) * 0.011;
+      moon.position.set(-lagX * bend * 2.4, 0.56 + i * gap + (i === worn - 1 ? pop * 0.5 : 0), lagY * bend * 1.6);
+      moon.rotation.set(0, Math.sin(clock * 2 + i) * 0.35, lagX * 0.16 * Math.min(high, 9) + (i % 2 ? 0.3 : -0.3));
     });
   };
 

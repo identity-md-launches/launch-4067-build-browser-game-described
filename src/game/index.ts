@@ -1,8 +1,8 @@
 // Rug Rodeo: ride a living room rug like a bull across a ballroom while Someone tries to pull it out from under you.
 //
 // This file runs the round: it steps the ride, keeps the score, and moves the camera.
-// The balancing is in ride.ts, what comes down the ballroom in course.ts, the numbers in tuning.ts.
-// The rug, the rider, Someone, the hall, the candles and the moons each have a file, and so do the sound
+// The balancing is in ride.ts, what comes down the ballroom in course.ts, the numbers and the acts in tuning.ts.
+// The rug, the rider, Someone and the crew, the doormats, the hall, the candles and the moons each have a file, and so do the sound
 // and what is drawn over the view.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -12,20 +12,26 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import type { Game, GameDefinition, InputState, Kit } from '../platform/kit/types';
 import { Candles } from './candles';
 import { Course } from './course';
+import { Crew } from './crew';
 import { buildHall } from './hall';
 import { ballroomShine } from './make';
+import { Mats } from './mats';
 import { Moons, moonPaper, moonShape } from './moons';
 import { Overlay, type Prompt } from './overlay';
+import { Pops } from './pops';
 import { Ride, type RideEvent } from './ride';
 import { buildRider } from './rider';
-import { buildRug, SEAT_Z } from './rug';
+import { buildRug } from './rug';
 import { Scraps } from './scraps';
+import { hangSigns } from './sign';
 import { buildSomeone, type Mood } from './someone';
 import { createSound } from './sound';
-import { badge, gingham, glow, moonFace, mottle, nameTag, parquet, rugPattern, wallpaper, weave } from './textures';
 import {
-  COMBO_MAX, COMBO_SECONDS, DODGE_POINTS, FALL_SECONDS, GOLD_POINTS, LAST_POINTS, MOON_POINTS, POINTS_PER_SECOND,
-  ROUND_SECONDS, clamp, ease, mix, rankFor, smooth,
+  badge, bannerCloth, gingham, glow, moonFace, mottle, nameTag, parquet, rugPattern, wallpaper, weave, welcomeMat,
+} from './textures';
+import {
+  ACTS, CANDLE_X, COMBO_MAX, COMBO_SECONDS, DODGE_POINTS, FALL_SECONDS, GOLD_POINTS, LAST_POINTS, MOON_POINTS, POINTS_PER_SECOND,
+  GROW_AT, LIFT, RANKS, ROUND_SECONDS, SAVE_POINTS, STAMPEDE_AT, clamp, ease, growth, mix, rankOf, smooth, stampede,
 } from './tuning';
 
 /** show: behind the title. ride: a round. thrown and tamed: the second or so between the round and its end screen. */
@@ -33,14 +39,23 @@ type Stage = 'show' | 'ride' | 'thrown' | 'tamed';
 
 const PAPER = [0xfff3c9, 0xffd76a, 0xffffff, 0xff9d7a];
 const PARTY = [0xffc53d, 0xff6a55, 0x5ad06a, 0x5a78ff, 0xffffff, 0xff8fc4];
+const STEAM = [0xffffff, 0xf4e6ff];
 const DUST = [0xd8b98a, 0xf1dcb4, 0xb08a60];
 /** How far a mouse may push the lean, and how fast that wears off. */
 const MOUSE_REACH = 3.2;
+/** What a streak of moons is called. */
+const STREAK = ['', '', '', 'MOON HOG!', 'MOONSTRUCK!', 'LUNATIC!'];
+/** Who has the rug now, by how far it got. */
+const WINNERS = ['Someone', 'Someone and Someone Else', 'Someone and Someone Else', 'Everyone', 'Everyone', 'Everyone, and a candle,'];
+const CALM = { sky: new THREE.Color(0x35193f), haze: new THREE.Color(0x4a2350) };
+const HEATED = { sky: new THREE.Color(0x6a1836), haze: new THREE.Color(0x9a3040) };
 
 function setup(kit: Kit): Game {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x35193f);
-  scene.fog = new THREE.Fog(0x4a2350, 30, 82);
+  const sky = CALM.sky.clone();
+  const haze = new THREE.Fog(0x4a2350, 30, 82);
+  scene.background = sky;
+  scene.fog = haze;
   scene.environment = ballroomShine(kit.renderer);
   scene.environmentIntensity = 0.26;
   const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.1, 130);
@@ -59,6 +74,10 @@ function setup(kit: Kit): Game {
   key.shadow.normalBias = 0.03;
   scene.add(key, key.target);
 
+  // One lamp over the rider that answers every hit in its own colour.
+  const flash = new THREE.PointLight(0xffffff, 0, 20, 1.5);
+  scene.add(flash);
+
   const threads = weave(kit);
   const relief = mottle(kit);
   const cloth = threads.clone();
@@ -73,9 +92,13 @@ function setup(kit: Kit): Game {
   const moons = new Moons(scene, crescent, paper, gilt, threads);
   const rug = buildRug(rugPattern(kit), threads);
   const rider = buildRider({ shirt: gingham(kit), threads: cloth, hide: relief, moon: crescent, paper, gilt });
-  const someone = buildSomeone(cloth, relief, badge(kit), nameTag(kit));
+  const someone = buildSomeone(cloth, relief, badge(kit), nameTag(kit, 'SOMEONE'));
+  const crew = new Crew(cloth, relief, [nameTag(kit, 'SOMEONE ELSE'), nameTag(kit, 'EVERYONE'), nameTag(kit, 'A CANDLE')]);
+  const mats = new Mats(scene, welcomeMat(kit), cloth);
+  const swing = hangSigns(scene, bannerCloth(kit), cloth);
+  const pops = new Pops(scene, kit);
   const scraps = new Scraps(scene, kit, relief);
-  scene.add(rug.group, rider.group, someone.group, someone.braid);
+  scene.add(rug.group, rider.group, someone.group, someone.braid, crew.group);
   const sound = createSound(kit);
   const overlay = new Overlay(kit);
 
@@ -84,6 +107,8 @@ function setup(kit: Kit): Game {
   let grabbed = 0;
   let combo = 0;
   let bestCombo = 0;
+  /** The longest streak of this run of moons that has been called out. */
+  let sung = 0;
   let sinceMoon = 9;
   let dodged = 0;
   let after = 0;
@@ -92,7 +117,13 @@ function setup(kit: Kit): Game {
   let mouseY = 0;
   let shake = 0;
   let clock = 0;
-  let calledTen = false;
+  let act = 0;
+  let counted = 4;
+  let rank = 0;
+  let named = false;
+  /** Seconds of slow motion left after a hard knock, and how hard the light is flaring. */
+  let frozen = 0;
+  let flare = 0;
   let thrownBy = 'pull';
   const flight = new THREE.Vector3();
   let landed = false;
@@ -104,7 +135,21 @@ function setup(kit: Kit): Game {
 
   const score = (): number => Math.floor(points + Math.min(ride.time, ROUND_SECONDS) * POINTS_PER_SECOND);
 
+  /** The answer in light: the lamp over the rider, and every candle in the ballroom. */
+  const blaze = (colour: number, power: number): void => {
+    if (kit.reducedMotion) return;
+    flash.color.set(colour);
+    flash.intensity = 34 * power;
+    flare = Math.max(flare, power);
+  };
+
+  const award = (worth: number, words: string, x: number, y: number, size: number): void => {
+    points += worth;
+    pops.show(words, '#ffc53d', spot.set(x, y, 0.4), size);
+  };
+
   const readouts = (): void => {
+    kit.hud.objective(ACTS[act].goal);
     kit.hud.meter('balance', 'Balance', clamp(1 - ride.lean, 0, 1));
     kit.hud.counter('time', 'Seconds', String(Math.max(0, Math.ceil(ROUND_SECONDS - ride.time))).padStart(2, '0'));
     kit.hud.counter('moons', 'Moons', String(grabbed));
@@ -112,15 +157,66 @@ function setup(kit: Kit): Game {
   };
 
   const happened = (event: RideEvent): void => {
+    if (event === 'pull') {
+      sound.play('pull', 1 + crew.pulling);
+      overlay.shout(crew.pulling > 1 ? 'HEEEAVE!' : 'HEAVE!', 'hot');
+      shake = 0.6 + crew.pulling * 0.12;
+      thrownBy = 'pull';
+      blaze(0xff7a4a, 0.55 + crew.pulling * 0.06);
+      return;
+    }
     sound.play(event === 'buck' ? 'land' : event);
-    if (event === 'pull') { overlay.shout('HEAVE!', 'hot'); shake = 0.6; thrownBy = 'pull'; }
     if (event === 'dodge') {
       dodged += 1;
-      points += DODGE_POINTS;
-      overlay.shout(`NICE TRY! +${DODGE_POINTS}`, 'gold');
+      award(DODGE_POINTS, `+${DODGE_POINTS}`, ride.x - 2.3, 2.2, 0.7);
+      overlay.shout('NICE TRY!', 'gold');
+      blaze(0x8affb0, 0.7);
     }
-    if (event === 'hop') overlay.shout('YEEHAW!');
+    if (event === 'save') {
+      award(SAVE_POINTS, `+${SAVE_POINTS}`, ride.x + 2.3, 2.2, 0.7);
+      overlay.shout('STILL ON!', 'gold');
+      blaze(0xffe08a, 0.5);
+    }
+    if (event === 'hop') { overlay.shout('YEEHAW!'); blaze(0xfff0c0, 0.35); }
+    if (event === 'edge') { shake = Math.max(shake, 0.5); scraps.burst(spot.set(Math.sign(ride.x) * 5.4, 0.4, 0), DUST, 12, 4, 0.16, false); }
+    // A grown rug snorts each time it bucks.
+    if (event === 'buck' && ride.time > GROW_AT) {
+      for (const way of [-1, 1]) scraps.burst(spot.set(ride.x + way * 1.1, 1.7 + ride.hop, -2.5), STEAM, 4, 3, 0.2, true);
+    }
     if (event === 'land' || event === 'crash') scraps.burst(spot.set(ride.x, 0.2, 0.4), DUST, event === 'crash' ? 26 : 10, event === 'crash' ? 5 : 3, 0.16, false);
+  };
+
+  /** The next turn for the worse, when its time comes, and the count at the end. */
+  const escalate = (): void => {
+    if (act + 1 < ACTS.length && ride.time >= ACTS[act + 1].at) {
+      act += 1;
+      const turn = ACTS[act];
+      overlay.caption(turn.caption, act % 2 ? 'gold' : 'hot');
+      sound.play(turn.noise);
+      shake = Math.max(shake, 0.9);
+      blaze(0xffd070, 1);
+      if (turn.at === GROW_AT) scraps.burst(spot.set(ride.x, 0.6, 0), DUST, 40, 7, 0.24, false);
+    }
+    for (const at of crew.landed) {
+      sound.play('thump');
+      shake = Math.max(shake, 0.7);
+      scraps.burst(at, DUST, 12, 4, 0.18, false);
+    }
+    crew.landed.length = 0;
+    const left = Math.ceil(ROUND_SECONDS - ride.time);
+    if (left < counted && left >= 1) { counted = left; overlay.caption(String(left), 'gold', 0.8); sound.play('tick', left); }
+    const now = rankOf(score());
+    if (now > rank) { rank = now; kit.hud.say(`You are now: ${RANKS[rank].title}`, 1.8); sound.play('rank'); }
+  };
+
+  /** How high something at this place has to jump to clear a candle lying across the ballroom. */
+  const over = (z: number): number => {
+    let high = 0;
+    for (const candle of course.candles) {
+      const off = ride.distance - candle.at - z;
+      if (candle.falling > FALL_SECONDS * 0.7 && Math.abs(off) < 1.9) high = Math.max(high, Math.cos((off / 1.9) * Math.PI / 2) * 1.7);
+    }
+    return high;
   };
 
   const fallOff = (): void => {
@@ -133,34 +229,44 @@ function setup(kit: Kit): Game {
     rider.group.position.copy(spot);
     flight.set(ride.leanX * 4 + ride.slide * 0.4, 5.2, -ride.leanY * 3);
     sound.play('fall');
-    overlay.shout('AAAAAH!', 'hot');
+    overlay.caption('AAAAAH!', 'hot', 0.9);
+    blaze(0xff5138, 1);
   };
 
   /** Moves everything that is drawn to where the rules say it is. */
   const pose = (dt: number, wild: number, mood: Mood, cheer: number): void => {
     clock += dt;
-    rug.shape(ride, wild, dt);
+    const grown = stage === 'show' ? 0 : growth(ride.time);
+    rug.shape(ride, wild, grown, dt);
     if (stage !== 'thrown') {
-      rider.group.position.set(0, rug.seat, SEAT_Z);
+      rider.group.position.set(0, rug.seat, rug.seatZ);
       rider.ride(ride, dt, cheer);
     }
-    let over = 0;
-    for (const candle of course.candles) {
-      const ahead = candle.at - ride.distance;
-      if (candle.falling > FALL_SECONDS * 0.7 && ahead > 4.4 && ahead < 8.2) over = Math.max(over, Math.sin(((ahead - 4.4) / 3.8) * Math.PI) * 1.7);
-    }
-    someone.act(ride, mood, dt, over, rug.ring);
+    someone.act(ride, mood, dt, over(someone.group.position.z), rug.ring);
+    crew.act(ride, mood, dt, someone, over);
+    mats.draw(dt, stage !== 'show' && ride.time > STAMPEDE_AT);
+    swing(ride.distance, clock, stage === 'ride' ? ride.jerk : 0);
+    pops.step(dt);
+    flare *= 1 - ease(5, dt);
+    flash.intensity *= 1 - ease(7, dt);
+    flash.position.set(ride.x, 4.6 + ride.hop, 2);
+    // The room heats up.
+    const heat = stage === 'show' ? 0 : smooth((ride.time - GROW_AT) / 14);
+    sky.lerpColors(CALM.sky, HEATED.sky, heat);
+    haze.color.lerpColors(CALM.haze, HEATED.haze, heat);
     rollHall(ride.distance);
     // Once the round is over, whatever stands between the camera and the rider gets out of the way.
     const tidy = stage === 'thrown' || stage === 'tamed' ? smooth(after / 0.7) : 0;
-    candles.draw(course.candles, ride.distance, dt, kit.reducedMotion, tidy);
-    moons.draw(course.moons, ride.distance, dt, tidy);
+    candles.draw(course.candles, ride.distance, dt, kit.reducedMotion, tidy, flare);
+    moons.draw(course.moons, ride.distance, dt, tidy, grown * LIFT);
     scraps.step(dt, ride.speed);
   };
 
   const follow = (dt: number, quick: boolean): void => {
     // On an upright phone the view is narrow: stand further back, look wider, and keep nearer the rug.
     const upright = smooth((1.25 - camera.aspect) / 0.7);
+    // A grown rug needs more room in the view.
+    const back = stage === 'show' ? 0 : growth(ride.time) * 1.5;
     if (stage === 'show') {
       // From in front: the rider's face, and Someone's back.
       const sway = kit.reducedMotion ? 0 : Math.sin(clock * 0.35) * 0.7;
@@ -176,7 +282,7 @@ function setup(kit: Kit): Game {
       eye.set(ride.x + mix(0.6, 1.2, upright) * round, mix(4, 5.9, upright), mix(7, 8.8, upright));
       aim.set(ride.x - mix(4.2, 0, upright) * round, mix(1.7, mix(1.2, 5.8, round), upright), mix(-3, -3.4, upright));
     } else {
-      eye.set(ride.x * mix(0.86, 0.92, upright), mix(5, 5.9, upright) + ride.hop * 0.25, mix(7.4, 8.8, upright) + ride.windup * 0.3);
+      eye.set(ride.x * mix(0.86, 0.92, upright), mix(5, 5.9, upright) + ride.hop * 0.25 + back * 0.95, mix(7.4, 8.8, upright) + ride.windup * 0.3 + back);
       aim.set(ride.x * mix(0.82, 0.92, upright), mix(1.5, 1.2, upright) + ride.hop * 0.2, mix(-4, -3.4, upright));
     }
     const near = quick ? 1 : ease(stage === 'ride' ? 9 : 3.4, dt);
@@ -184,7 +290,7 @@ function setup(kit: Kit): Game {
     lookAt.lerp(aim, near);
     shake *= 1 - ease(7, dt);
     const wide = mix(58, 72, upright);
-    const fov = wide + (kit.reducedMotion ? 0 : (stage === 'ride' ? ride.level * 5 : 0) + ride.jerk * 3);
+    const fov = wide + (kit.reducedMotion ? 0 : (stage === 'ride' ? ride.level * 5 + stampede(ride.time) * 5 : 0) + ride.jerk * 3);
     if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
     camera.lookAt(lookAt);
     if (!kit.reducedMotion && stage === 'ride') {
@@ -221,13 +327,13 @@ function setup(kit: Kit): Game {
     ride.events.length = 0;
 
     const falling = course.topple(dt, ride);
-    if (falling) { sound.play('creak'); overlay.shout('TIMBER!', 'hot'); }
+    if (falling) { sound.play('creak'); overlay.shout(falling > 1 ? 'DOMINOES!' : 'TIMBER!', 'hot'); }
     for (const candle of course.candles) {
       if (candle.falling > FALL_SECONDS && !candle.passed) {
         candle.passed = true;
         sound.play('thud');
         shake = 0.8;
-        spot.set(candle.side * 1.5, 0.3, ride.distance - candle.at);
+        spot.set(candle.side * CANDLE_X * 0.25, 0.3, ride.distance - candle.at);
         scraps.burst(spot, candle.colour === 'green' ? [0x1fae4b, 0x7fe08a] : [0xe0263a, 0xff8a80], 20, 5, 0.2, false);
       }
     }
@@ -237,12 +343,15 @@ function setup(kit: Kit): Game {
       happened('crash');
       thrownBy = 'candle';
       combo = 0;
-      shake = 1;
-      overlay.shout('BONK!', 'hot');
+      shake = 1.4;
+      frozen = 0.09;
+      blaze(0xff3020, 1);
+      overlay.caption('BONK!', 'hot', 0.8);
     }
 
     sinceMoon += dt;
     if (sinceMoon > COMBO_SECONDS) combo = 0;
+    if (combo === 0) sung = 0;
     const moon = course.grab(ride);
     if (moon) {
       grabbed += 1;
@@ -250,14 +359,18 @@ function setup(kit: Kit): Game {
       bestCombo = Math.max(bestCombo, combo);
       sinceMoon = 0;
       const worth = (moon.gold ? GOLD_POINTS : MOON_POINTS) * combo;
-      points += worth;
+      const high = moon.y + growth(ride.time) * LIFT;
+      award(worth, combo > 1 ? `+${worth} x${combo}` : `+${worth}`, moon.x, high + 0.5, 0.75 + combo * 0.12);
+      blaze(moon.gold ? 0xffb52e : 0xfff0b0, 0.3 + combo * 0.08);
       rider.wear(moon.gold);
       sound.play(moon.gold ? 'gold' : 'moon', combo);
-      scraps.burst(spot.set(moon.x, moon.y, 0), PAPER, 16, 4, 0.17, true);
-      overlay.shout(combo > 1 ? `+${worth}  x${combo}` : `+${worth}`, 'gold');
+      scraps.burst(spot.set(moon.x, high, 0), PAPER, 12 + combo * 5, 4, 0.17, true);
+      const streak = STREAK[combo];
+      if (streak && combo > sung) overlay.shout(streak, 'gold');
+      sung = combo;
     }
-    if (!calledTen && ride.time > ROUND_SECONDS - 10) { calledTen = true; overlay.shout('TEN SECONDS!'); }
-    course.furnish(ride.distance, ride.level);
+    escalate();
+    course.furnish(ride);
 
     if (ride.off) { fallOff(); return; }
     if (ride.time >= ROUND_SECONDS) {
@@ -265,8 +378,9 @@ function setup(kit: Kit): Game {
       after = 0;
       points += LAST_POINTS;
       sound.play('win');
-      overlay.shout('GOOD RUG!', 'gold');
-      scraps.burst(spot.set(ride.x, 3, -1), PARTY, 90, 8, 0.2, true);
+      overlay.caption('GOOD RUG!', 'gold', 0.9);
+      blaze(0xffd070, 1);
+      scraps.burst(spot.set(ride.x, 3, -1), PARTY, 130, 9, 0.2, true);
     }
   };
 
@@ -306,10 +420,10 @@ function setup(kit: Kit): Game {
     const seconds = Math.min(ROUND_SECONDS, ride.time);
     kit.end({
       won,
-      title: rankFor(total, won),
+      title: RANKS[rankOf(total)].title,
       reason: won
-        ? 'Thirty seconds on a wild rug. Someone needs a lie down.'
-        : thrownBy === 'candle' ? 'You met a candle. Someone got the rug back.' : 'Someone got the rug back. You got the floor.',
+        ? 'Thirty seconds on a wild rug. Everyone needs a lie down.'
+        : `${thrownBy === 'candle' ? 'You met a candle.' : 'You got the floor.'} ${WINNERS[act]} got the rug.`,
       results: [
         { label: 'Time on the rug', value: `${seconds.toFixed(1)} s` },
         { label: 'Paper moons', value: String(grabbed) },
@@ -322,6 +436,12 @@ function setup(kit: Kit): Game {
   /** The second or so after the round: the fall, or the bow. */
   const wind = (dt: number): void => {
     after += dt;
+    // The rank, in letters nobody can miss, before the end screen says it again.
+    if (!named && after > 0.95) {
+      named = true;
+      overlay.caption(`${RANKS[rankOf(score())].title.toUpperCase()}!`, 'gold', 3);
+      sound.play('rank');
+    }
     ride.jerk *= 1 - ease(4, dt);
     ride.windup *= 1 - ease(8, dt);
     ride.bump *= 1 - ease(6, dt);
@@ -342,8 +462,9 @@ function setup(kit: Kit): Game {
       rug.group.position.z -= gone;
       someone.group.position.z -= gone;
       someone.braid.position.z -= gone;
+      crew.group.position.z -= gone;
     }
-    sound.update(dt, ride.level, 0.1, 0, 0);
+    sound.update(dt, ride.level, 0.1, 0, 0, 0);
   };
 
   let composer: EffectComposer | null = null;
@@ -368,6 +489,9 @@ function setup(kit: Kit): Game {
     rug.group.add(rider.group);
     rider.sit();
     someone.home();
+    crew.home();
+    mats.clear();
+    pops.clear();
     ride.reset();
     ride.distance = 0;
     course.reset(0);
@@ -385,15 +509,18 @@ function setup(kit: Kit): Game {
       mount();
       stage = 'ride';
       points = 0; grabbed = 0; combo = 0; bestCombo = 0; sinceMoon = 9; dodged = 0;
-      after = 0; ended = false; mouseX = 0; mouseY = 0; shake = 0; calledTen = false; thrownBy = 'pull';
+      after = 0; ended = false; mouseX = 0; mouseY = 0; shake = 0; thrownBy = 'pull';
+      act = 0; counted = 4; rank = 0; sung = 0; named = false; frozen = 0; flare = 0; flash.intensity = 0;
       overlay.clear();
       readouts();
       pose(0.016, 1, 'haul', 0);
       follow(0, !fromShow || kit.reducedMotion);
       sound.play('start');
-      overlay.shout('STAY ON!');
+      overlay.caption(ACTS[0].caption, 'cream', 1.4);
     },
-    update(dt, input) {
+    update(elapsed, input) {
+      const dt = frozen > 0 ? elapsed * 0.12 : elapsed;
+      frozen -= elapsed;
       if (stage === 'ride') {
         step(dt, input);
         readouts();
@@ -401,13 +528,13 @@ function setup(kit: Kit): Game {
       // `step` may just have ended the round.
       if (stage === 'ride') {
         pose(dt, 1, 'haul', 0);
-        sound.update(dt, ride.level, 0.5, clamp(ride.speed / 13, 0, 1), clamp(ride.lean, 0, 1));
+        sound.update(dt, ride.level, 0.5, clamp(ride.speed / 13, 0, 1), clamp(ride.lean, 0, 1), stampede(ride.time));
         advise(input.device);
         overlay.draw(dt, prompt);
       } else {
         wind(dt);
         overlay.draw(dt, null);
-        if (after > (stage === 'tamed' ? 1.7 : 1.5)) finish();
+        if (after > (stage === 'tamed' ? 2.5 : 2.2)) finish();
       }
       follow(dt, false);
     },
@@ -423,9 +550,9 @@ function setup(kit: Kit): Game {
         ride.leanY = Math.sin(clock * 0.9) * 0.1;
         ride.windup = 0; ride.jerk *= 1 - ease(5, dt); ride.hop = 0; ride.bump = 0;
         ride.x *= 1 - ease(2, dt);
-        course.furnish(ride.distance, 0);
+        course.furnish(ride);
         pose(dt, 1, 'haul', 0);
-        sound.update(dt, 0, 0.22, 0.25, 0);
+        sound.update(dt, 0, 0.22, 0.25, 0, 0);
       }
       follow(dt, false);
     },
@@ -445,6 +572,8 @@ function setup(kit: Kit): Game {
           moons: grabbed,
           pulls: ride.pulls,
           hopped: dodged,
+          act,
+          pullers: 1 + crew.pulling,
         },
       };
     },
