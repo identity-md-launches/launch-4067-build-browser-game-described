@@ -12,7 +12,7 @@ export class Pops {
   private next = 0;
 
   constructor(scene: THREE.Scene, private kit: Kit) {
-    for (let i = 0; i < 5; i += 1) {
+    for (let i = 0; i < 8; i += 1) {
       const canvas = kit.canvas2d(WIDTH, HEIGHT);
       const map = new THREE.CanvasTexture(canvas);
       map.colorSpace = THREE.SRGBColorSpace;
@@ -36,8 +36,12 @@ export class Pops {
     pen.lineWidth = 26; pen.strokeStyle = '#2a1030'; pen.strokeText(text, WIDTH / 2, HEIGHT / 2 + 4, WIDTH - 34);
     pen.fillStyle = colour; pen.fillText(text, WIDTH / 2, HEIGHT / 2 + 4, WIDTH - 34);
     pop.map.needsUpdate = true;
-    // Older points close by move up out of the way.
-    for (const other of this.pops) if (other.sprite.visible && Math.abs(other.sprite.position.x - from.x) < 3) other.sprite.position.y += size * 0.95;
+    // Older words close by move up out of the way, and are soon gone.
+    for (const other of this.pops) {
+      if (!other.sprite.visible || Math.abs(other.sprite.position.x - from.x) > 3) continue;
+      other.sprite.position.y += size * 0.95;
+      other.age = Math.max(other.age, 0.6);
+    }
     pop.sprite.position.copy(from);
     pop.sprite.visible = true;
     pop.age = 0;

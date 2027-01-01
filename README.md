@@ -8,7 +8,10 @@ One kit serves every kind of game. The brief of each job says which kind it is b
 (an adventure, an arcade game, a joke game, a puzzle, a calm place, or whatever its
 creator described) and with that how long a run is, how it ends and what it is scored on.
 
-The sample game is Lamplight: a lamplighter crossing a fogbound ruin at night.
+The game built here is **Rug Rodeo**: ride a living room rug like a rodeo bull for 30 seconds while Someone tries
+to pull it out from under you. Lean with A and D, the arrow keys, the mouse, the touch stick or a controller's left
+stick. Hop with Space, the Yeehaw button or A on a controller.
+[DESIGN.md](DESIGN.md) has its look, sound and layout, and what was checked and what was not.
 
 ## Run it
 
@@ -22,6 +25,13 @@ npm run dev
 
 ```bash
 npm run build
+```
+
+`npm run dev` serves the source as you edit it. `npm run build` writes the finished game to `dist/`, with relative
+addresses, so any static host can serve that folder. To preview that build:
+
+```bash
+npx vite preview
 ```
 
 `npm run build` first reads `src/game` the way the publisher will (`scan/check.mjs`) and

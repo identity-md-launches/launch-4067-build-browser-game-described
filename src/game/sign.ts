@@ -1,6 +1,7 @@
 // The banners across the ballroom with the game's name on them. There is always one ahead.
 import * as THREE from 'three';
 import { coat, part } from './make';
+import { smooth } from './tuning';
 
 const APART = 38;
 const SIGNS = 3;
@@ -37,8 +38,10 @@ export function hangSigns(scene: THREE.Scene, cloth: THREE.Texture, threads: THR
     signs.forEach((sign, i) => {
       // Each goes by behind the camera and comes round again in front.
       const z = ((distance + i * APART) % (APART * SIGNS)) - APART * (SIGNS - 1) + 16;
-      sign.position.set(0, HIGH + thump * 0.35, z);
-      sign.rotation.x = Math.sin(clock * 2.1 + i) * 0.05 + thump * 0.3;
+      // Close to, it swings up flat against the ceiling, so that it never hangs behind a caption.
+      const up = smooth((z + 30) / 15) * (1 - smooth((z - 4) / 6));
+      sign.position.set(0, HIGH + thump * 0.35 + up * 3.6, z);
+      sign.rotation.x = Math.sin(clock * 2.1 + i) * 0.07 + thump * 0.4 - up * 1.45;
     });
   };
 }

@@ -12,7 +12,7 @@ const FLOOR = 124;
 
 export interface HallLooks { floor: THREE.Texture; paper: THREE.Texture; plaster: THREE.Texture; threads: THREE.Texture }
 
-export function buildHall(scene: THREE.Scene, looks: HallLooks): (distance: number) => void {
+export function buildHall(scene: THREE.Scene, looks: HallLooks): (distance: number, back: number) => void {
   const floorMap = looks.floor;
   floorMap.repeat.set((HALF * 2) / TILE, FLOOR / TILE);
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2, FLOOR), coat({ color: 0xffffff, map: floorMap, rough: 0.34, bump: floorMap, bumpScale: 0.4 }));
@@ -83,11 +83,13 @@ export function buildHall(scene: THREE.Scene, looks: HallLooks): (distance: numb
     bays.push(mesh);
   });
   const at = new THREE.Matrix4();
-  return (distance) => {
+  // back: how far to slide the whole hall behind the rug, for a camera that looks the other way.
+  return (distance, back) => {
+    floor.position.z = -FLOOR / 2 + 22 + back;
     floorMap.offset.y = (distance / TILE) % 1;
     const slip = distance % BAY;
     for (let i = 0; i < BAYS; i += 1) {
-      at.makeTranslation(0, 0, BAY - i * BAY + slip);
+      at.makeTranslation(0, 0, BAY - i * BAY + slip + back);
       for (const mesh of bays) mesh.setMatrixAt(i, at);
     }
     for (const mesh of bays) mesh.instanceMatrix.needsUpdate = true;

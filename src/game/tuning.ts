@@ -13,7 +13,7 @@ export const MOON_POINTS = 50;
 export const GOLD_POINTS = 100;
 export const COMBO_MAX = 5;
 export const COMBO_SECONDS = 3.2;
-/** Points for hopping as Someone pulls, so that the pull gets nothing. */
+/** Points for hopping as Someone pulls, so that the pull gets nothing, and for hopping a fallen candle. */
 export const DODGE_POINTS = 75;
 /** Points for coming back from the very edge of falling off. */
 export const SAVE_POINTS = 50;
@@ -49,7 +49,7 @@ export const RANKS: Rank[] = [
   { at: 1300, title: 'Shag Wrangler' },
   { at: 2500, title: 'Persian Cowpoke' },
   { at: 4200, title: 'Sheriff of Shagpile' },
-  { at: 6500, title: 'Rug Whisperer' },
+  { at: 7000, title: 'Rug Whisperer' },
 ];
 
 export function rankOf(score: number): number {

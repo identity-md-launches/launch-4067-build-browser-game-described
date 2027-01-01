@@ -92,14 +92,16 @@ export function buildSomeone(threads: THREE.Texture, hide: THREE.Texture, name: 
       flop += ((mood === 'flop' ? 1 : 0) - flop) * ease(5, dt);
       away += ((mood === 'gloat' ? 1 : 0) - away) * ease(1.2, dt);
       const lean = strain * ride.side;
-      const wantX = ride.x * 0.75 + ride.side * (strain * 1.5 + ride.jerk * 2.1);
+      // Well out to the side of the pull that is coming, where they can be seen past the rider. Between pulls they weave.
+      const weave = Math.sin(clock * 1.7) * 1.1 * (1 - strain) * run;
+      const wantX = ride.x * 0.75 + ride.side * (strain * 2.5 + ride.jerk * 2.4) + weave;
       group.position.x += (wantX - group.position.x) * ease(9, dt);
       // A bigger rug needs a longer braid.
       group.position.z = AHEAD - growth(ride.time) * 1.9 + strain * 0.7 - ride.jerk * 1.5 - away * 3.5;
       const step = clock * 7;
       group.position.y = Math.abs(Math.sin(step)) * 0.16 * run + hopping + flop * 0.12 + (mood === 'gloat' ? Math.abs(Math.sin(clock * 9)) * 0.4 : 0);
       group.rotation.set(-0.12 - ride.jerk * 0.5 + strain * 0.22 - flop * 1.35, 0, -lean * 0.42);
-      body.scale.set(1 + strain * 0.1, 1 - strain * 0.18 + ride.jerk * 0.12, 1 + strain * 0.1);
+      body.scale.set(1 + strain * 0.18, 1 - strain * 0.28 + ride.jerk * 0.3, 1 + strain * 0.18);
       legs.forEach((leg, i) => { leg.rotation.x = Math.sin(step + i * Math.PI) * 0.95 * run - flop * 0.5; });
       const cheer = mood === 'gloat' ? 1 : 0;
       arms.forEach((shoulder, i) => {
@@ -108,8 +110,8 @@ export function buildSomeone(threads: THREE.Texture, hide: THREE.Texture, name: 
         shoulder.rotation.z = cheer ? way * 0.35 : -way * (0.42 - flop * 1.6);
       });
       const open = Math.max(strain * 0.8, ride.jerk, cheer, flop * 0.7);
-      mouth.scale.set(1 + open * 0.3, 0.35 + open * 1.1, 0.7);
-      for (const eye of eyes) eye.scale.setScalar(1 + strain * 0.4 + ride.jerk * 0.2);
+      mouth.scale.set(1 + open * 0.5, 0.35 + open * 1.5, 0.7);
+      for (const eye of eyes) eye.scale.setScalar(1 + strain * 0.75 + ride.jerk * 0.3);
       brows.forEach((brow, i) => {
         const way = i ? 1 : -1;
         brow.rotation.z = Math.PI / 2 - way * (0.3 + strain * 0.45 - cheer * 0.6 - flop * 0.8);

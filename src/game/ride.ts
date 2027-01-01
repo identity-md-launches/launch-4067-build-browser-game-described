@@ -6,7 +6,7 @@
 // Nothing here draws or makes a sound: what happened is left in `events`.
 import { ROUND_SECONDS, TRACK, clamp, ease, mix, smooth, stampede } from './tuning';
 
-export type RideEvent = 'windup' | 'pull' | 'dodge' | 'hop' | 'land' | 'edge' | 'buck' | 'crash' | 'save';
+export type RideEvent = 'windup' | 'pull' | 'dodge' | 'hop' | 'land' | 'edge' | 'buck' | 'crash' | 'save' | 'teeter' | 'skid' | 'giddy';
 
 const GRIP = 14;
 const DAMP = 4.2;
@@ -34,6 +34,11 @@ export class Ride {
   private hopAsked = 0;
   /** The rider has been to the edge of falling and is not back yet. */
   private teetering = false;
+  /** Which way the rider last threw their weight, and how long until that is worth a noise again. */
+  private thrown = 0;
+  private skidRest = 0;
+  private urging = false;
+  private urgeRest = 0;
   /** The rug's jump and jerk under the rider, for drawing. */
   jerk = 0;
   bump = 0;
@@ -59,6 +64,7 @@ export class Ride {
     this.x = 0; this.slide = 0;
     this.speed = 7;
     this.hop = 0; this.hopSpeed = 0; this.hopRest = 0; this.hopAsked = 0; this.teetering = false;
+    this.thrown = 0; this.skidRest = 0; this.urging = false; this.urgeRest = 0;
     this.jerk = 0; this.bump = 0;
     this.time = 0;
     this.side = 0; this.windup = 0; this.windingUp = false; this.untilWindup = 1.5; this.quick = false;
@@ -75,6 +81,16 @@ export class Ride {
   step(dt: number, moveX: number, moveY: number, hopPressed: boolean): void {
     this.time += dt;
     const level = this.level;
+
+    // Throwing your weight the other way, or forward, is something you hear and see.
+    this.skidRest -= dt;
+    this.urgeRest -= dt;
+    const way = Math.abs(moveX) > 0.45 ? Math.sign(moveX) : 0;
+    if (way !== 0 && way !== this.thrown && this.skidRest <= 0) { this.thrown = way; this.skidRest = 0.3; this.events.push('skid'); }
+    if (way === 0) this.thrown = 0;
+    const urge = moveY > 0.6;
+    if (urge && !this.urging && this.urgeRest <= 0) { this.urgeRest = 2.4; this.events.push('giddy'); }
+    this.urging = urge;
 
     // The lean.
     // Each way of leaning needs its own hand: pressing forward does little for a tip to the side.
@@ -135,7 +151,7 @@ export class Ride {
     this.jerk *= 1 - ease(5, dt);
     this.bump *= 1 - ease(6, dt);
     if (this.lean >= 1) this.off = true;
-    else if (this.lean > 0.8) this.teetering = true;
+    else if (this.lean > 0.8) { if (!this.teetering) this.events.push('teeter'); this.teetering = true; }
     else if (this.teetering && this.lean < 0.45) { this.teetering = false; this.events.push('save'); }
   }
 

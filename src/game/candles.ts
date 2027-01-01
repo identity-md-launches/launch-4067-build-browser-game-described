@@ -76,23 +76,28 @@ export class Candles {
     }
   }
 
-  /** flare: 0 as they burn, 1 leaping, for a hit. */
-  draw(spots: CandleSpot[], distance: number, dt: number, still: boolean, tidy: number, flare: number): void {
+  /** dance: 0 to 1, how much the standing ones bounce to the music. far: how far off to draw. flare: 0 as they burn, 1 leaping, for a hit. */
+  draw(spots: CandleSpot[], distance: number, dt: number, still: boolean, tidy: number, flare: number, dance: number, far: number): void {
     this.clock += dt;
     for (const light of this.lights) light.intensity = 0;
     spots.forEach((candle, i) => {
       const stick = this.sticks[i];
       const z = distance - candle.at;
       stick.base.position.set(candle.side * CANDLE_X, z > 0.8 ? -tidy * 9 : 0, z);
-      stick.base.visible = z > -84;
+      stick.base.visible = z > -far;
       stick.wax.material = candle.colour === 'green' ? this.green : this.red;
-      const tall = candle.height / CANDLE_HEIGHT;
-      stick.wax.scale.y = tall;
-      stick.tip.position.y = candle.height;
+      // They bounce to the music while they stand, and land with a squash.
+      const up = candle.falling < 0 && !still ? dance : 0;
+      const bop = Math.sin(this.clock * 13 + (candle.side > 0 ? 0 : Math.PI));
+      const flat = candle.falling > FALL_SECONDS && !still ? Math.exp(-(candle.falling - FALL_SECONDS) * 7) * 0.3 : 0;
+      const tall = (candle.height / CANDLE_HEIGHT) * (1 + bop * 0.055 * up + flat * 0.25);
+      const fat = 1 - bop * 0.05 * up;
+      stick.wax.scale.set(fat * (1 - flat), tall, fat * (1 + flat));
+      stick.tip.position.y = CANDLE_HEIGHT * tall;
       const angle = fallAngle(candle);
       // Before it goes it shivers.
-      const shiver = candle.falling >= 0 && candle.falling < FALL_SECONDS * 0.5 ? Math.sin(this.clock * 40) * 0.012 : 0;
-      stick.lean.rotation.z = candle.side * angle + shiver;
+      const shiver = candle.falling >= 0 && candle.falling < FALL_SECONDS * 0.5 ? Math.sin(this.clock * 40) * (still ? 0.012 : 0.035) : 0;
+      stick.lean.rotation.z = candle.side * angle + shiver + Math.sin(this.clock * 6.5 + (candle.side > 0 ? 0 : 1.4)) * 0.035 * up;
       // Lying down it rests on its side, so it comes up by its own radius.
       stick.lean.position.y = 0.1 + Math.sin(angle) * (CANDLE_RADIUS - 0.05);
       const flicker = still ? 1 : 1 + Math.sin(this.clock * 13 + stick.seed) * 0.07 + Math.sin(this.clock * 23 + stick.seed * 3) * 0.05;

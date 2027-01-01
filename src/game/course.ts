@@ -20,6 +20,8 @@ export interface CandleSpot {
   falling: number;
   hit: boolean;
   passed: boolean;
+  /** The rug has gone by it, over or round. */
+  behind: boolean;
 }
 
 export const MOONS = 14;
@@ -52,7 +54,7 @@ export class Course {
   constructor() {
     for (let i = 0; i < MOONS; i += 1) this.moons.push({ x: 0, y: LOW_MOON, at: 0, gold: false, size: 1, hung: false });
     for (let i = 0; i < PER_SIDE * 2; i += 1) {
-      this.candles.push({ side: i % 2 ? 1 : -1, at: 0, colour: 'green', height: CANDLE_HEIGHT, falling: -1, hit: false, passed: false });
+      this.candles.push({ side: i % 2 ? 1 : -1, at: 0, colour: 'green', height: CANDLE_HEIGHT, falling: -1, hit: false, passed: false, behind: false });
     }
     this.reset(0);
   }
@@ -75,6 +77,7 @@ export class Course {
     candle.falling = -1;
     candle.hit = false;
     candle.passed = false;
+    candle.behind = false;
   }
 
   /**
@@ -154,6 +157,17 @@ export class Course {
       if (ride.hop < 0.42 && this.blocks(candle, ride.x)) { candle.hit = true; return candle; }
     }
     return null;
+  }
+
+  /** True on the step that the rug has sailed right over a candle lying in its way. */
+  cleared(ride: Ride): boolean {
+    let over = false;
+    for (const candle of this.candles) {
+      if (candle.behind || candle.at - ride.distance > -0.6) continue;
+      candle.behind = true;
+      if (candle.falling >= FALL_SECONDS * 0.8 && !candle.hit && this.blocks(candle, ride.x)) over = true;
+    }
+    return over;
   }
 
   /** The next fallen candle in the rug's way, and the seconds until it. */

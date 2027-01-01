@@ -81,6 +81,9 @@ export class Crew {
   landed: THREE.Vector3[] = [];
   /** How many have hold of the braid. */
   pulling = 0;
+  /** Where each helper stands now, and how high. Only the first `standing` are in use. */
+  spots = CAST.map(() => new THREE.Vector3());
+  standing = 0;
   private helpers: Helper[] = [];
   private legs: THREE.InstancedMesh;
   private clock = 0;
@@ -137,6 +140,7 @@ export class Crew {
     const from = lead.hands;
     let hand = from;
     this.pulling = 0;
+    this.standing = 0;
     this.helpers.forEach((helper, i) => {
       const { look, body, tag, rope } = helper;
       const since = ride.time - look.at;
@@ -165,10 +169,12 @@ export class Crew {
         this.pulling += 1;
         if (!helper.down) { helper.down = true; this.landed.push(new THREE.Vector3(helper.x + side, 0.2, z)); }
       }
+      this.spots[this.standing].set(helper.x + side, y, z);
+      this.standing += 1;
       const squash = 1 + (drop < 1 ? 0.25 : 0.35 * Math.exp(-(since - DROP) * 9) * -1);
       const strain = ride.windup;
-      this.place.set(helper.x + side, 0.72 * look.tall + y, z + strain * 0.4 - ride.jerk * 0.7);
-      this.angle.set(-0.16 + strain * 0.22 - ride.jerk * 0.5 - this.flop * 1.3, -way * 0.12, -strain * ride.side * 0.4 + Math.sin(step) * 0.07 * run + way * this.flop * 0.5);
+      this.place.set(helper.x + side, 0.72 * look.tall + y, z + strain * 0.6 - ride.jerk * 1);
+      this.angle.set(-0.16 + strain * 0.32 - ride.jerk * 0.7 - this.flop * 1.3, -way * 0.12, -strain * ride.side * 0.4 + Math.sin(step) * 0.07 * run + way * this.flop * 0.5);
       this.size.set(look.wide, look.tall * squash, look.wide);
       body.position.copy(this.place);
       body.rotation.copy(this.angle);

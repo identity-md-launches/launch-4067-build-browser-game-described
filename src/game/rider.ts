@@ -93,6 +93,9 @@ export function buildRider(looks: RiderLooks): Rider {
   let lagY = 0;
   let clock = 0;
   let pop = 0;
+  /** Squashed by a landing, and whether the last step was in the air. */
+  let squash = 0;
+  let flying = false;
   const sway = () => {
     gap += (Math.min(0.27, TOWER / Math.max(1, worn)) - gap) * 0.15;
     stack.forEach((moon, i) => {
@@ -126,10 +129,15 @@ export function buildRider(looks: RiderLooks): Rider {
       pop *= 1 - ease(9, dt);
       const beat = Math.sin(ride.phase + 0.9);
       const air = Math.min(1, ride.hop * 1.6);
+      if (flying && ride.hop <= 0) squash = 1;
+      flying = ride.hop > 0;
+      squash *= 1 - ease(8, dt);
+      const tall = 1 + air * 0.2 - squash * 0.34 + pop * 0.1 + ride.jerk * 0.08;
+      group.scale.set(1 + squash * 0.24 - air * 0.07, tall, 1 + squash * 0.24 - air * 0.07);
       group.rotation.set(-ride.leanY * 0.75 - ride.jerk * 0.12, 0, -ride.leanX * 0.8);
       waist.rotation.set(-ride.leanY * 0.4 + beat * 0.1 - 0.12, 0, -ride.leanX * 0.42);
       neck.rotation.set(beat * -0.14, -ride.leanX * 0.3, ride.leanX * 0.55);
-      hat.position.y = 0.48 + Math.max(0, beat) * 0.07 + air * 0.22;
+      hat.position.y = 0.48 + Math.max(0, beat) * 0.07 + air * 0.5;
       const flail = Math.min(1, ride.lean * 1.3);
       hold.rotation.set(0.95 + beat * 0.12, 0, -0.18 - cheer * 0.6);
       hold.rotation.x += cheer * 1.6;
@@ -143,6 +151,7 @@ export function buildRider(looks: RiderLooks): Rider {
       sway();
     },
     tumble(dt, air) {
+      group.scale.setScalar(1);
       clock += dt;
       const spread = 0.4 + 0.6 * air;
       hold.rotation.set(2.6 + Math.sin(clock * 21) * 0.7 * air, 0, -0.7 * spread);
